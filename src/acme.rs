@@ -919,12 +919,27 @@ pub fn normalize_domains(raw: &[String]) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for item in raw {
         for part in item.split(',') {
-            let d = part.trim().trim_end_matches('.').to_ascii_lowercase();
+            let mut s = part.trim().replace('。', ".").to_ascii_lowercase();
+            if let Some(rest) = s.strip_prefix("https://") {
+                s = rest.to_string();
+            } else if let Some(rest) = s.strip_prefix("http://") {
+                s = rest.to_string();
+            }
+            if let Some((host, _)) = s.split_once('/') {
+                s = host.to_string();
+            }
+            let d = s.trim().trim_end_matches('.').to_string();
             if d.is_empty() {
                 continue;
             }
-            if !d.contains('.') || d.chars().any(|c| c.is_whitespace()) {
-                return Err(anyhow!("invalid certificate domain '{}'", d));
+            if !d.contains('.')
+                || d.starts_with('.')
+                || d.chars().any(|c| c.is_whitespace() || c == ':')
+            {
+                return Err(anyhow!(
+                    "无效域名 '{}'（请填写纯域名，例如 app.example.com，勿带 http:// 或端口）",
+                    part.trim()
+                ));
             }
             if seen.insert(d.clone()) {
                 out.push(d);
@@ -1153,5 +1168,19 @@ mod tests {
             &info.domains,
             &["app.example.com".into(), "api.sub.example.com".into()]
         ));
+    }
+
+    #[test]
+    fn domain_normalization_handles_urls_and_invalid_inputs() {
+        assert_eq!(
+            normalize_domains(&["https://frp.example.com/".into()]).unwrap(),
+            vec!["frp.example.com".to_string()]
+        );
+        assert_eq!(
+            normalize_domains(&["HTTP://APP.EXAMPLE.COM".into()]).unwrap(),
+            vec!["app.example.com".to_string()]
+        );
+        assert!(normalize_domains(&["frp".into()]).is_err());
+        assert!(normalize_domains(&["frp.example.com:9090".into()]).is_err());
     }
 }

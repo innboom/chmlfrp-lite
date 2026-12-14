@@ -513,7 +513,9 @@ async function loadConfig(){
   }catch(e){ toast(e.message,true); }
 }
 
+let lastUpdateState = 'idle';
 function renderUpdateInfo(curVer, u){
+  lastUpdateState = u?.state || 'idle';
   const hv = document.getElementById('hdrVer');
   const box = document.getElementById('updateBox');
   const msgEl = document.getElementById('updateMsg');
@@ -1276,6 +1278,7 @@ async function loadLogs(){
 function initLoad(){ loadHealth(); loadConfig(); loadUserInfo(); checkDeviceAuthStatus(); }
 initLoad();
 setInterval(()=>{
+  if(document.getElementById('tab-overview').classList.contains('active') && ['checking','downloading','restarting'].includes(lastUpdateState)) loadHealth();
   if(document.getElementById('tab-rules').classList.contains('active')) loadRules();
   if(document.getElementById('tab-dnslogs').classList.contains('active')) loadLogs();
 }, 2000);

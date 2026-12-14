@@ -168,7 +168,25 @@ impl FrpcProcess {
 
     pub async fn check_health(&mut self) -> FrpcHealth {
         if let Ok(Some(status)) = self.child.try_wait() {
-            return FrpcHealth::ProcessExited(format!("frpc exited with status {}", status));
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let tail: Vec<String> = self
+                .log_flags
+                .lock()
+                .map(|g| {
+                    let non_empty: Vec<&String> =
+                        g.lines.iter().filter(|l| !l.trim().is_empty()).collect();
+                    let start = non_empty.len().saturating_sub(3);
+                    non_empty[start..].iter().map(|s| (*s).clone()).collect()
+                })
+                .unwrap_or_default();
+            if tail.is_empty() {
+                return FrpcHealth::ProcessExited(format!("frpc exited with status {}", status));
+            }
+            return FrpcHealth::ProcessExited(format!(
+                "frpc exited with status {} | {}",
+                status,
+                tail.join(" ; ")
+            ));
         }
 
         if let Ok(guard) = self.log_flags.lock() {

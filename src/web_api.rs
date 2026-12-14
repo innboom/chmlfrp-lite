@@ -820,6 +820,7 @@ async fn update_rule(
         .into_iter()
         .find(|r| r.id == id)
         .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "rule not found"))?;
+    state.supervisor.reset_rule_backoff(&id).await;
     ok_json(rule)
 }
 

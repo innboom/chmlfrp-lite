@@ -67,6 +67,8 @@ struct RuleRuntime {
     dns_status: Option<String>,
     cert_status: Option<String>,
     cooldowns: HashMap<String, Instant>,
+    retry_after: Option<Instant>,
+    last_logs: Vec<String>,
     process: Option<FrpcProcess>,
     busy: bool,
 }
@@ -94,6 +96,8 @@ impl RuleRuntime {
             dns_status: None,
             cert_status: None,
             cooldowns: HashMap::new(),
+            retry_after: None,
+            last_logs: Vec::new(),
             process: None,
             busy: false,
         }
@@ -112,7 +116,8 @@ impl RuleRuntime {
             .process
             .as_ref()
             .map(|p| p.recent_logs())
-            .unwrap_or_default();
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| self.last_logs.clone());
         RuleRuntimeView {
             rule_id: rule_id.to_string(),
             status: self.status.clone(),
@@ -266,6 +271,9 @@ impl Supervisor {
                 }
 
                 if rt.process.is_none() {
+                    if rt.retry_after.map(|t| Instant::now() < t).unwrap_or(false) {
+                        continue;
+                    }
                     rt.busy = true;
                     rt.status = RuleStatus::Starting;
                     rt.status_message = "Initializing tunnel...".to_string();
@@ -478,6 +486,7 @@ impl Supervisor {
                 return Err(anyhow!("rule is currently busy switching"));
             }
             rt.busy = true;
+            rt.retry_after = None;
             rt.status = RuleStatus::Starting;
             rt.status_message = "Starting...".to_string();
         }
@@ -575,6 +584,7 @@ impl Supervisor {
                 return Err(anyhow!("rule is already switching"));
             }
             rt.busy = true;
+            rt.retry_after = None;
             rt.status = RuleStatus::Switching;
             rt.status_message = "Manual node switch requested...".to_string();
         }
@@ -666,6 +676,61 @@ impl Supervisor {
             .failover
             .cooldown_secs
             .unwrap_or(cfg.monitor.default_cooldown_secs);
+
+        // Validate HTTP/HTTPS domains & issue SSL certificate ONCE before looping candidate nodes
+        let (web_domains, preloaded_https_plugin) = if rule.port_type.is_web() {
+            let doms = match resolve_rule_domains_strict(rule) {
+                Ok(d) => d,
+                Err(e) => {
+                    self.set_error(&rule.id, e.to_string()).await;
+                    return;
+                }
+            };
+            let plugin = if rule.port_type == PortType::Https && rule.tls.auto_cert {
+                self.set_status_message(&rule.id, "正在校验/申请 Let's Encrypt SSL 证书...")
+                    .await;
+                self.set_cert_status(&rule.id, Some("正在申请/校验 SSL 证书...".to_string()))
+                    .await;
+                match self
+                    .certs
+                    .ensure_cert_for_domains(&cfg, &doms, rule.dns.root_domain.as_deref(), false)
+                    .await
+                {
+                    Ok(paths) => {
+                        self.set_cert_status(
+                            &rule.id,
+                            Some(format!("有效 (剩 {} 天)", paths.info.days_remaining)),
+                        )
+                        .await;
+                        Some(Https2HttpPluginSpec {
+                            local_addr: format_host_port(&rule.local_ip, rule.local_port),
+                            crt_path: paths.crt_path,
+                            key_path: paths.key_path,
+                            host_header_rewrite: rule
+                                .tls
+                                .host_header_rewrite
+                                .clone()
+                                .filter(|s| !s.trim().is_empty()),
+                        })
+                    }
+                    Err(e) => {
+                        self.set_cert_status(&rule.id, Some(format!("证书错误: {}", e)))
+                            .await;
+                        self.set_error(&rule.id, format!("SSL 证书申请失败: {}", e))
+                            .await;
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+            (Some(doms.join(",")), plugin)
+        } else {
+            (None, None)
+        };
+
+        self.set_status_message(&rule.id, "正在筛选并评估最优节点...")
+            .await;
 
         // Cooldown previous node on failover/manual switch
         let (old_tunnel_id, old_tunnel_name, blacklisted) = {
@@ -773,31 +838,7 @@ impl Supervisor {
                 continue;
             }
 
-            let band_domain = if rule.port_type.is_web() {
-                let d = rule
-                    .band_domain
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .or_else(|| {
-                        let fd = rule.dns.full_domain.trim();
-                        if fd.is_empty() {
-                            None
-                        } else {
-                            Some(fd)
-                        }
-                    });
-                match d {
-                    Some(dom) => Some(dom.to_string()),
-                    None => {
-                        self.set_error(&rule.id, "HTTP/HTTPS rule requires band_domain or dns.full_domain")
-                            .await;
-                        return;
-                    }
-                }
-            } else {
-                None
-            };
+            let band_domain = web_domains.clone();
 
             let port_attempts = if rule.port_type.is_web() { 1 } else { 3 };
             let mut excluded_ports: HashSet<u16> = HashSet::new();
@@ -865,6 +906,9 @@ impl Supervisor {
                     },
                 };
 
+                self.set_status_message(&rule.id, format!("正在节点 {} 创建隧道...", candidate.name))
+                    .await;
+
                 if let Err(e) = client.create_tunnel(&token, &req).await {
                     last_err = format!("create_tunnel on {} failed: {}", candidate.name, e);
                     continue;
@@ -891,9 +935,18 @@ impl Supervisor {
                     continue;
                 };
 
+                self.set_status_message(&rule.id, format!("正在节点 {} 启动 frpc...", candidate.name))
+                    .await;
+
                 // Start new frpc process and verify it binds cleanly before deleting old tunnel
                 let new_proc = match self
-                    .spawn_and_verify_frpc(&cfg, rule, &tunnel, &node_info)
+                    .spawn_and_verify_frpc(
+                        &cfg,
+                        rule,
+                        &tunnel,
+                        &node_info,
+                        preloaded_https_plugin.clone(),
+                    )
                     .await
                 {
                     Ok(p) => p,
@@ -905,6 +958,8 @@ impl Supervisor {
                 };
 
                 // Sync Aliyun DNS if enabled
+                self.set_status_message(&rule.id, "正在同步阿里云 DNS 解析...")
+                    .await;
                 let dns_msg = if rule.dns.enabled {
                     match AliyunDnsClient::new(
                         &cfg.aliyun.access_key_id,
@@ -993,6 +1048,7 @@ impl Supervisor {
                     rt.dns_status = dns_msg;
                     rt.status = RuleStatus::Running;
                     rt.status_message = format!("Running on {} ({})", candidate.name, public_addr);
+                    rt.retry_after = None;
                     rt.busy = false;
                 }
 
@@ -1019,7 +1075,7 @@ impl Supervisor {
         node_info: &NodeInfo,
     ) -> Result<()> {
         let proc = self
-            .spawn_and_verify_frpc(cfg, rule, tunnel, node_info)
+            .spawn_and_verify_frpc(cfg, rule, tunnel, node_info, None)
             .await?;
 
         let remote_port = tunnel.dorp.parse::<u16>().ok();
@@ -1069,6 +1125,7 @@ impl Supervisor {
         rule: &ManagedRule,
         tunnel: &TunnelItem,
         node_info: &NodeInfo,
+        preloaded_https_plugin: Option<Https2HttpPluginSpec>,
     ) -> Result<FrpcProcess> {
         let remote_port = if rule.port_type.is_web() {
             None
@@ -1081,13 +1138,10 @@ impl Supervisor {
             None
         };
 
-        let https_plugin = if rule.port_type == PortType::Https && rule.tls.auto_cert {
-            let domains = resolve_rule_domains(rule);
-            if domains.is_empty() {
-                return Err(anyhow!(
-                    "HTTPS 自动证书需要填写绑定域名或阿里云解析域名"
-                ));
-            }
+        let https_plugin = if let Some(plugin) = preloaded_https_plugin {
+            Some(plugin)
+        } else if rule.port_type == PortType::Https && rule.tls.auto_cert {
+            let domains = resolve_rule_domains_strict(rule)?;
             self.set_cert_status(&rule.id, Some("正在申请/校验 SSL 证书...".to_string()))
                 .await;
             match self
@@ -1167,12 +1221,20 @@ impl Supervisor {
                 FrpcHealth::Healthy => return Ok(proc),
                 FrpcHealth::Starting => continue,
                 FrpcHealth::Unhealthy(err) | FrpcHealth::ProcessExited(err) => {
+                    let logs = proc.recent_logs();
+                    if !logs.is_empty() {
+                        self.set_last_logs(&rule.id, logs).await;
+                    }
                     proc.stop().await;
                     return Err(anyhow!(err));
                 }
             }
         }
 
+        let logs = proc.recent_logs();
+        if !logs.is_empty() {
+            self.set_last_logs(&rule.id, logs).await;
+        }
         proc.stop().await;
         Err(anyhow!("timed out waiting for frpc proxy startup (8s)"))
     }
@@ -1198,6 +1260,27 @@ impl Supervisor {
         let mut map = self.runtimes.write().await;
         if let Some(rt) = map.get_mut(rule_id) {
             rt.cert_status = status;
+        }
+    }
+
+    async fn set_status_message(&self, rule_id: &str, msg: impl Into<String>) {
+        let mut map = self.runtimes.write().await;
+        if let Some(rt) = map.get_mut(rule_id) {
+            rt.status_message = msg.into();
+        }
+    }
+
+    async fn set_last_logs(&self, rule_id: &str, logs: Vec<String>) {
+        let mut map = self.runtimes.write().await;
+        if let Some(rt) = map.get_mut(rule_id) {
+            rt.last_logs = logs;
+        }
+    }
+
+    pub async fn reset_rule_backoff(&self, rule_id: &str) {
+        let mut map = self.runtimes.write().await;
+        if let Some(rt) = map.get_mut(rule_id) {
+            rt.retry_after = None;
         }
     }
 
@@ -1328,6 +1411,7 @@ impl Supervisor {
         if let Some(rt) = map.get_mut(rule_id) {
             rt.status = RuleStatus::Error;
             rt.status_message = m;
+            rt.retry_after = Some(Instant::now() + Duration::from_secs(15));
             rt.busy = false;
         }
     }
@@ -1338,7 +1422,7 @@ enum TickAction {
     CheckRunning,
 }
 
-pub fn resolve_rule_domains(rule: &ManagedRule) -> Vec<String> {
+pub fn resolve_rule_domains_strict(rule: &ManagedRule) -> Result<Vec<String>> {
     let raw = rule
         .band_domain
         .as_deref()
@@ -1351,11 +1435,13 @@ pub fn resolve_rule_domains(rule: &ManagedRule) -> Vec<String> {
             } else {
                 Some(fd)
             }
-        });
-    match raw {
-        Some(s) => normalize_domains(&[s.to_string()]).unwrap_or_default(),
-        None => Vec::new(),
-    }
+        })
+        .ok_or_else(|| anyhow!("HTTP/HTTPS 规则需要填写「绑定域名」或「阿里云完整解析域名」"))?;
+    normalize_domains(&[raw.to_string()])
+}
+
+pub fn resolve_rule_domains(rule: &ManagedRule) -> Vec<String> {
+    resolve_rule_domains_strict(rule).unwrap_or_default()
 }
 
 async fn tcp_probe(host: &str, port: u16, timeout_ms: u64) -> bool {
