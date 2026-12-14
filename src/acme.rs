@@ -5,7 +5,7 @@ use anyhow::{anyhow, Context, Result};
 use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD};
 use base64::Engine;
 use chrono::Utc;
-use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P256_SHA256};
+use rcgen::{CertificateParams, DistinguishedName, KeyPair, PKCS_ECDSA_P256_SHA256};
 use reqwest::Client;
 use ring::digest::{digest, SHA256};
 use ring::rand::SystemRandom;
@@ -335,15 +335,9 @@ impl CertManager {
                 order = wait_order_status(&mut client, &order_url, &["ready", "valid"], 30).await?;
             }
 
-            // Generate ECDSA P-256 leaf key and CSR
-            let leaf_key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)
-                .context("failed generating leaf ECDSA P-256 key")?;
-            let params = CertificateParams::new(domains.to_vec())
-                .context("failed building CSR parameters")?;
-            let csr = params
-                .serialize_request(&leaf_key)
-                .context("failed signing CSR")?;
-            let csr_b64 = URL_SAFE_NO_PAD.encode(csr.der().as_ref());
+            // Generate ECDSA P-256 leaf key and CSR (clear rcgen's default CN)
+            let (csr_der, privkey_pem) = build_acme_csr(domains)?;
+            let csr_b64 = URL_SAFE_NO_PAD.encode(&csr_der);
 
             if !order.status.eq_ignore_ascii_case("valid") {
                 if order.finalize.trim().is_empty() {
@@ -362,7 +356,6 @@ impl CertManager {
                 .as_deref()
                 .ok_or_else(|| anyhow!("ACME order valid but missing certificate URL"))?;
             let fullchain_pem = client.post_as_get_pem(cert_url).await?;
-            let privkey_pem = der_to_pem("PRIVATE KEY", &leaf_key.serialize_der());
             Ok((fullchain_pem, privkey_pem))
         }
         .await;
@@ -989,6 +982,19 @@ pub fn resolve_absolute_path(path: &Path) -> String {
     abs.to_string_lossy().to_string()
 }
 
+pub fn build_acme_csr(domains: &[String]) -> Result<(Vec<u8>, String)> {
+    let leaf_key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)
+        .context("failed generating leaf ECDSA P-256 key")?;
+    let mut params =
+        CertificateParams::new(domains.to_vec()).context("failed building CSR parameters")?;
+    params.distinguished_name = DistinguishedName::new();
+    let csr = params
+        .serialize_request(&leaf_key)
+        .context("failed signing CSR")?;
+    let privkey_pem = der_to_pem("PRIVATE KEY", &leaf_key.serialize_der());
+    Ok((csr.der().to_vec(), privkey_pem))
+}
+
 pub fn der_to_pem(label: &str, der: &[u8]) -> String {
     let b64 = BASE64.encode(der);
     let mut out = format!("-----BEGIN {}-----\n", label);
@@ -1182,5 +1188,17 @@ mod tests {
         );
         assert!(normalize_domains(&["frp".into()]).is_err());
         assert!(normalize_domains(&["frp.example.com:9090".into()]).is_err());
+    }
+
+    #[test]
+    fn csr_omits_default_rcgen_cn() {
+        let (csr_der, privkey_pem) = build_acme_csr(&["frp.example.com".into()]).unwrap();
+        assert!(privkey_pem.contains("BEGIN PRIVATE KEY"));
+        assert!(csr_der
+            .windows(b"frp.example.com".len())
+            .any(|w| w == b"frp.example.com"));
+        assert!(!csr_der
+            .windows(b"rcgen self signed cert".len())
+            .any(|w| w == b"rcgen self signed cert"));
     }
 }
