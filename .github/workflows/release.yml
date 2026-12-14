@@ -1,0 +1,126 @@
+name: Release Build
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional version tag (e.g. v0.1.1) to release"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross-compile toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools gcc-aarch64-linux-gnu
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-gnu
+
+      - name: Sync Cargo.toml version from tag
+        run: |
+          RAW_TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${RAW_TAG#v}"
+          if echo "$VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$'; then
+            sed -i -E "0,/^version = \".*\"/s//version = \"${VER}\"/" Cargo.toml
+            echo "Synced Cargo.toml version to ${VER}"
+          fi
+
+      - name: Run unit tests
+        run: cargo test
+
+      - name: Build Linux amd64 (static musl)
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+        run: |
+          cargo build --release --target x86_64-unknown-linux-musl
+          mkdir -p dist
+          cp target/x86_64-unknown-linux-musl/release/chmlfrp-lite dist/chmlfrp-lite-linux-amd64
+
+      - name: Build Linux arm64
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+        run: |
+          cargo build --release --target aarch64-unknown-linux-gnu
+          mkdir -p dist
+          cp target/aarch64-unknown-linux-gnu/release/chmlfrp-lite dist/chmlfrp-lite-linux-arm64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-binaries
+          path: dist/chmlfrp-lite-*
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Sync Cargo.toml version from tag
+        shell: pwsh
+        run: |
+          $raw = "${{ inputs.tag || github.ref_name }}"
+          $ver = $raw -replace '^[vV]', ''
+          if ($ver -match '^\d+\.\d+\.\d+([-.+][0-9A-Za-z.-]+)?$') {
+            $txt = Get-Content -Raw Cargo.toml
+            $txt = [regex]::Replace($txt, '(?m)^version = ".*"', "version = `"$ver`"", 1)
+            Set-Content -NoNewline -Path Cargo.toml -Value $txt
+            Write-Host "Synced Cargo.toml version to $ver"
+          }
+
+      - name: Build Windows amd64
+        shell: pwsh
+        run: |
+          cargo build --release --target x86_64-pc-windows-msvc
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/chmlfrp-lite.exe dist/chmlfrp-lite-windows-amd64.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-binaries
+          path: dist/chmlfrp-lite-*
+
+  release:
+    needs: [build-linux, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Collect binaries and generate SHA256SUMS.txt
+        run: |
+          mkdir -p release_files
+          find artifacts -type f -name 'chmlfrp-lite-*' -exec cp {} release_files/ \;
+          (cd release_files && sha256sum chmlfrp-lite-* > SHA256SUMS.txt)
+          ls -lh release_files/
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: |
+            release_files/chmlfrp-lite-*
+            release_files/SHA256SUMS.txt
+          generate_release_notes: true

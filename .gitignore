@@ -1,0 +1,8 @@
+/target/
+/target_verify/
+/data/
+*.exe
+*.old
+*.tmp
+.DS_Store
+Thumbs.db

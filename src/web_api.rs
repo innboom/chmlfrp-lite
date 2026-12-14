@@ -1,0 +1,1169 @@
+use crate::acme::CertManager;
+use crate::aliyun_dns::AliyunDnsClient;
+use crate::chmlfrp::{ensure_api_auth, ChmlFrpClient, CreateTunnelRequest, UpdateTunnelRequest};
+use crate::config::{
+    generate_short_id, mask_secret, AcmeConfig, AliyunConfig, ConfigFormat, ConfigStore,
+    ManagedRule, MonitorConfig, PortType,
+};
+use crate::frpc::detect_frpc;
+use crate::logging::LogBuffer;
+use crate::node_monitor::NodeMonitor;
+use crate::supervisor::{resolve_rule_domains, Supervisor};
+use crate::updater::{SelfUpdater, APP_VERSION};
+use axum::body::Body;
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
+use tokio::sync::RwLock;
+
+const INDEX_HTML: &str = include_str!("../web/index.html");
+static DEVICE_SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DeviceAuthSession {
+    pub session_id: u64,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub verification_uri_complete: Option<String>,
+    pub status: String,
+    pub message: String,
+    pub expires_at_unix: i64,
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub config: ConfigStore,
+    pub monitor: Arc<NodeMonitor>,
+    pub supervisor: Arc<Supervisor>,
+    pub certs: Arc<CertManager>,
+    pub updater: Arc<SelfUpdater>,
+    pub logs: LogBuffer,
+    pub started_at: Instant,
+    pub device_auth: Arc<RwLock<Option<DeviceAuthSession>>>,
+}
+
+pub fn build_router(state: AppState) -> Router {
+    let api_routes = Router::new()
+        .route("/health", get(get_health))
+        .route("/config", get(get_config).put(put_config))
+        .route("/auth/device/start", post(post_device_start))
+        .route("/auth/device/status", get(get_device_status))
+        .route("/auth/device/cancel", post(post_device_cancel))
+        .route("/auth/logout", post(post_oauth_logout))
+        .route("/userinfo", get(get_userinfo))
+        .route("/nodes", get(get_nodes))
+        .route("/nodes/refresh", post(post_nodes_refresh))
+        .route("/nodes/{name}/detail", get(get_node_detail))
+        .route("/rules", get(get_rules).post(create_rule))
+        .route("/rules/{id}", put(update_rule).delete(delete_rule))
+        .route("/rules/{id}/start", post(start_rule))
+        .route("/rules/{id}/stop", post(stop_rule))
+        .route("/rules/{id}/switch", post(switch_rule))
+        .route("/rules/{id}/cert/renew", post(post_renew_rule_cert))
+        .route("/certs", get(get_certs))
+        .route("/update/status", get(get_update_status))
+        .route("/update/check", post(post_update_check))
+        .route("/update/apply", post(post_update_apply))
+        .route("/tunnels", get(get_tunnels).post(create_remote_tunnel))
+        .route("/tunnels/config", get(get_remote_tunnel_config))
+        .route(
+            "/tunnels/{id}",
+            put(update_remote_tunnel).delete(delete_remote_tunnel),
+        )
+        .route("/tunnels/{name}/offline", post(offline_remote_tunnel))
+        .route("/dns/domains", get(get_dns_domains))
+        .route("/dns/records", get(get_dns_records).post(create_dns_record))
+        .route(
+            "/dns/records/{record_id}",
+            put(update_dns_record).delete(delete_dns_record),
+        )
+        .route("/logs", get(get_logs))
+        .layer(middleware::from_fn_with_state(state.clone(), auth_middleware));
+
+    Router::new()
+        .route("/", get(serve_index))
+        .nest("/api", api_routes)
+        .with_state(state)
+}
+
+async fn serve_index() -> Html<&'static str> {
+    Html(INDEX_HTML)
+}
+
+async fn auth_middleware(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    req: Request<Body>,
+    next: Next,
+) -> Response {
+    let cfg = state.config.get().await;
+    if let Some(ref pwd) = cfg.web_password {
+        let expected = pwd.trim();
+        if !expected.is_empty() {
+            let hdr_tok = headers
+                .get("x-auth-token")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim);
+            let query_tok = req
+                .uri()
+                .query()
+                .and_then(|q| {
+                    q.split('&')
+                        .find_map(|kv| kv.strip_prefix("auth="))
+                });
+            let ok = hdr_tok == Some(expected) || query_tok == Some(expected);
+            if !ok {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(serde_json::json!({ "ok": false, "error": "Unauthorized: invalid X-Auth-Token" })),
+                )
+                    .into_response();
+            }
+        }
+    }
+    next.run(req).await
+}
+
+type ApiResult = std::result::Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)>;
+
+fn ok_json<T: Serialize>(data: T) -> ApiResult {
+    Ok(Json(serde_json::json!({ "ok": true, "data": data })))
+}
+
+fn err_json(code: StatusCode, msg: impl std::fmt::Display) -> (StatusCode, Json<serde_json::Value>) {
+    (
+        code,
+        Json(serde_json::json!({ "ok": false, "error": msg.to_string() })),
+    )
+}
+
+async fn get_health(State(state): State<AppState>) -> ApiResult {
+    let cfg = state.config.get().await;
+    let frpc_info = detect_frpc(&cfg.frpc_path).await;
+    let rss_kb = read_process_rss_kb();
+    let cert_count = state.certs.list_all_certs().await.len();
+    let update = state.updater.status().await;
+    let now = chrono::Utc::now().timestamp();
+    let oauth_expires_in_secs = if cfg.oauth.expires_at_unix > 0 {
+        Some((cfg.oauth.expires_at_unix - now).max(0))
+    } else {
+        None
+    };
+    ok_json(serde_json::json!({
+        "status": "ok",
+        "version": APP_VERSION,
+        "uptime_secs": state.started_at.elapsed().as_secs(),
+        "rss_kb": rss_kb,
+        "frpc": frpc_info,
+        "has_api_auth": cfg.has_api_auth(),
+        "has_chmlfrp_token": !cfg.chmlfrp_token.trim().is_empty(),
+        "oauth_expires_in_secs": oauth_expires_in_secs,
+        "has_aliyun_key": !cfg.aliyun.access_key_id.trim().is_empty() && !cfg.aliyun.access_key_secret.trim().is_empty(),
+        "has_web_password": cfg.web_password.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false),
+        "cert_count": cert_count,
+        "update": update,
+        "last_node_refresh_age_secs": state.monitor.last_refresh_age_secs().await,
+        "last_ping_age_secs": state.monitor.last_ping_age_secs().await,
+    }))
+}
+
+#[derive(Serialize)]
+struct ConfigView {
+    listen_addr: String,
+    web_password_set: bool,
+    chmlfrp_base_url: String,
+    chmlfrp_token_masked: String,
+    frpc_path: String,
+    frpc_config_format: ConfigFormat,
+    frpc_gogc: u32,
+    frpc_gomemlimit: String,
+    aliyun_access_key_id_masked: String,
+    aliyun_access_key_secret_set: bool,
+    aliyun_default_ttl: u32,
+    acme: AcmeConfig,
+    update: UpdateConfigView,
+    monitor: MonitorConfig,
+}
+
+#[derive(Serialize)]
+struct UpdateConfigView {
+    github_repo: String,
+    github_token_set: bool,
+    auto_update: bool,
+    check_interval_hours: u32,
+    include_prerelease: bool,
+    mirror_prefix: String,
+}
+
+async fn get_config(State(state): State<AppState>) -> ApiResult {
+    let cfg = state.config.get().await;
+    ok_json(ConfigView {
+        listen_addr: cfg.listen_addr,
+        web_password_set: cfg
+            .web_password
+            .as_deref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false),
+        chmlfrp_base_url: cfg.chmlfrp_base_url,
+        chmlfrp_token_masked: mask_secret(&cfg.chmlfrp_token),
+        frpc_path: cfg.frpc_path,
+        frpc_config_format: cfg.frpc_config_format,
+        frpc_gogc: cfg.frpc_gogc,
+        frpc_gomemlimit: cfg.frpc_gomemlimit,
+        aliyun_access_key_id_masked: mask_secret(&cfg.aliyun.access_key_id),
+        aliyun_access_key_secret_set: !cfg.aliyun.access_key_secret.trim().is_empty(),
+        aliyun_default_ttl: cfg.aliyun.default_ttl,
+        acme: cfg.acme,
+        update: UpdateConfigView {
+            github_repo: cfg.update.github_repo,
+            github_token_set: !cfg.update.github_token.trim().is_empty(),
+            auto_update: cfg.update.auto_update,
+            check_interval_hours: cfg.update.check_interval_hours,
+            include_prerelease: cfg.update.include_prerelease,
+            mirror_prefix: cfg.update.mirror_prefix,
+        },
+        monitor: cfg.monitor,
+    })
+}
+
+#[derive(Deserialize)]
+struct UpdateConfigInput {
+    listen_addr: Option<String>,
+    web_password: Option<String>,
+    chmlfrp_base_url: Option<String>,
+    chmlfrp_token: Option<String>,
+    frpc_path: Option<String>,
+    frpc_config_format: Option<ConfigFormat>,
+    frpc_gogc: Option<u32>,
+    frpc_gomemlimit: Option<String>,
+    aliyun: Option<AliyunPatch>,
+    acme: Option<AcmeConfig>,
+    update: Option<UpdatePatch>,
+    monitor: Option<MonitorConfig>,
+}
+
+#[derive(Deserialize)]
+struct UpdatePatch {
+    github_repo: Option<String>,
+    github_token: Option<String>,
+    auto_update: Option<bool>,
+    check_interval_hours: Option<u32>,
+    include_prerelease: Option<bool>,
+    mirror_prefix: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AliyunPatch {
+    access_key_id: Option<String>,
+    access_key_secret: Option<String>,
+    default_ttl: Option<u32>,
+}
+
+async fn put_config(
+    State(state): State<AppState>,
+    Json(input): Json<UpdateConfigInput>,
+) -> ApiResult {
+    let mut token_changed = false;
+    state
+        .config
+        .update(|cfg| {
+            if let Some(v) = input.listen_addr {
+                if !v.trim().is_empty() {
+                    cfg.listen_addr = v.trim().to_string();
+                }
+            }
+            if let Some(v) = input.web_password {
+                let t = v.trim();
+                if t != "****" {
+                    cfg.web_password = if t.is_empty() { None } else { Some(t.to_string()) };
+                }
+            }
+            if let Some(v) = input.chmlfrp_base_url {
+                if !v.trim().is_empty() {
+                    cfg.chmlfrp_base_url = v.trim().trim_end_matches('/').to_string();
+                }
+            }
+            if let Some(v) = input.chmlfrp_token {
+                let t = v.trim();
+                if !t.is_empty() && !t.contains("****") && cfg.chmlfrp_token != t {
+                    cfg.chmlfrp_token = t.to_string();
+                    token_changed = true;
+                }
+            }
+            if let Some(v) = input.frpc_path {
+                if !v.trim().is_empty() {
+                    cfg.frpc_path = v.trim().to_string();
+                }
+            }
+            if let Some(v) = input.frpc_config_format {
+                cfg.frpc_config_format = v;
+            }
+            if let Some(v) = input.frpc_gogc {
+                cfg.frpc_gogc = v.clamp(5, 200);
+            }
+            if let Some(v) = input.frpc_gomemlimit {
+                cfg.frpc_gomemlimit = v.trim().to_string();
+            }
+            if let Some(a) = input.aliyun {
+                let mut next = AliyunConfig {
+                    access_key_id: cfg.aliyun.access_key_id.clone(),
+                    access_key_secret: cfg.aliyun.access_key_secret.clone(),
+                    default_ttl: a.default_ttl.unwrap_or(cfg.aliyun.default_ttl).max(1),
+                };
+                if let Some(id) = a.access_key_id {
+                    let t = id.trim();
+                    if !t.is_empty() && !t.contains("****") {
+                        next.access_key_id = t.to_string();
+                    }
+                }
+                if let Some(sec) = a.access_key_secret {
+                    let t = sec.trim();
+                    if !t.is_empty() && t != "****" {
+                        next.access_key_secret = t.to_string();
+                    }
+                }
+                cfg.aliyun = next;
+            }
+            if let Some(ac) = input.acme {
+                cfg.acme = AcmeConfig {
+                    email: ac.email.trim().to_string(),
+                    environment: ac.environment,
+                    renew_before_days: ac.renew_before_days.clamp(1, 60),
+                };
+            }
+            if let Some(u) = input.update {
+                if let Some(repo) = u.github_repo {
+                    cfg.update.github_repo = repo.trim().to_string();
+                }
+                if let Some(tok) = u.github_token {
+                    let t = tok.trim();
+                    if t != "****" {
+                        cfg.update.github_token = t.to_string();
+                    }
+                }
+                if let Some(au) = u.auto_update {
+                    cfg.update.auto_update = au;
+                }
+                if let Some(hrs) = u.check_interval_hours {
+                    cfg.update.check_interval_hours = hrs.clamp(1, 168);
+                }
+                if let Some(pre) = u.include_prerelease {
+                    cfg.update.include_prerelease = pre;
+                }
+                if let Some(mp) = u.mirror_prefix {
+                    cfg.update.mirror_prefix = mp.trim().to_string();
+                }
+            }
+            if let Some(m) = input.monitor {
+                cfg.monitor = MonitorConfig {
+                    check_interval_ms: m.check_interval_ms.clamp(500, 30_000),
+                    node_refresh_secs: m.node_refresh_secs.clamp(15, 3600),
+                    ping_interval_secs: m.ping_interval_secs.clamp(15, 3600),
+                    default_fail_threshold: m.default_fail_threshold.clamp(2, 60),
+                    default_cooldown_secs: m.default_cooldown_secs.clamp(10, 86_400),
+                    external_probe_interval_secs: m.external_probe_interval_secs.clamp(3, 300),
+                };
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    if token_changed {
+        let cfg_store = state.config.clone();
+        let mon = state.monitor.clone();
+        let logs = state.logs.clone();
+        tokio::spawn(async move {
+            mon.clear_node_info_cache().await;
+            let c = cfg_store.get().await;
+            if let Ok(client) = ChmlFrpClient::new(&c.chmlfrp_base_url) {
+                if let Ok(auth) = ensure_api_auth(&cfg_store, Some(&logs)).await {
+                    let is_vip = client
+                        .get_userinfo(&auth.api_token)
+                        .await
+                        .map(|u| u.is_vip())
+                        .unwrap_or(false);
+                    if let Err(e) = mon.refresh(&client, Some(&auth.api_token), is_vip, true).await {
+                        logs.warn("nodes", format!("post-token-save refresh failed: {}", e));
+                    }
+                }
+            }
+        });
+    }
+
+    state.logs.info("config", "Configuration updated");
+    get_config(State(state)).await
+}
+
+async fn post_device_start(State(state): State<AppState>) -> ApiResult {
+    let cfg = state.config.get().await;
+    let client = ChmlFrpClient::new(&cfg.chmlfrp_base_url)
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let resp = client
+        .start_device_authorization(&cfg.oauth.issuer, &cfg.oauth.client_id)
+        .await
+        .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
+
+    let sid = DEVICE_SESSION_SEQ.fetch_add(1, Ordering::SeqCst);
+    let expires_in = resp.expires_in.unwrap_or(300);
+    let expires_at_unix = chrono::Utc::now().timestamp() + expires_in as i64;
+    let session = DeviceAuthSession {
+        session_id: sid,
+        user_code: resp.user_code.clone(),
+        verification_uri: resp.verification_uri.clone(),
+        verification_uri_complete: resp.verification_uri_complete.clone(),
+        status: "pending".to_string(),
+        message: "请在浏览器打开授权页面并点击确认，后台正在自动检测...".to_string(),
+        expires_at_unix,
+    };
+    *state.device_auth.write().await = Some(session.clone());
+    state.logs.info(
+        "auth",
+        format!(
+            "Started ChmlFrp OAuth2 device authorization (code={})",
+            resp.user_code
+        ),
+    );
+
+    let bg_state = state.clone();
+    let issuer = cfg.oauth.issuer.clone();
+    let client_id = cfg.oauth.client_id.clone();
+    let device_code = resp.device_code.clone();
+    let base_interval = resp.interval.unwrap_or(3).max(3);
+
+    tokio::spawn(async move {
+        let mut interval_secs = base_interval;
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
+
+            // Stop if cancelled or superseded by a newer session
+            {
+                let guard = bg_state.device_auth.read().await;
+                let still_active = guard
+                    .as_ref()
+                    .map(|s| s.session_id == sid && s.status == "pending")
+                    .unwrap_or(false);
+                if !still_active {
+                    return;
+                }
+            }
+
+            if chrono::Utc::now().timestamp() >= expires_at_unix {
+                let mut guard = bg_state.device_auth.write().await;
+                if let Some(ref mut s) = *guard {
+                    if s.session_id == sid {
+                        s.status = "failed".to_string();
+                        s.message = "设备授权已过期，请重新点击「网页一键授权登录」".to_string();
+                    }
+                }
+                bg_state
+                    .logs
+                    .warn("auth", "OAuth2 device authorization expired");
+                return;
+            }
+
+            let tok_resp = match client
+                .poll_device_token(&issuer, &client_id, &device_code)
+                .await
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    bg_state
+                        .logs
+                        .warn("auth", format!("OAuth2 poll network error (retrying): {}", e));
+                    continue;
+                }
+            };
+
+            if let Some(ref err) = tok_resp.error {
+                if err == "authorization_pending" {
+                    continue;
+                }
+                if err == "slow_down" {
+                    interval_secs += 3;
+                    continue;
+                }
+                let desc = tok_resp
+                    .error_description
+                    .clone()
+                    .unwrap_or_else(|| err.clone());
+                bg_state
+                    .logs
+                    .warn("auth", format!("OAuth2 device poll stopped: {}", desc));
+                let mut guard = bg_state.device_auth.write().await;
+                if let Some(ref mut s) = *guard {
+                    if s.session_id == sid {
+                        s.status = "failed".to_string();
+                        s.message = format!("授权失败: {}", desc);
+                    }
+                }
+                return;
+            }
+
+            let Some(access_token) = tok_resp.access_token.filter(|s| !s.trim().is_empty()) else {
+                continue;
+            };
+
+            // 1) Persist access_token & refresh_token IMMEDIATELY before calling /userinfo
+            let tok_expires_at = tok_resp
+                .expires_in
+                .map(|s| chrono::Utc::now().timestamp() + s as i64)
+                .unwrap_or(0);
+            let refresh_token = tok_resp.refresh_token.unwrap_or_default();
+
+            if let Err(e) = bg_state
+                .config
+                .update(|c| {
+                    c.oauth.access_token = access_token.clone();
+                    if !refresh_token.trim().is_empty() {
+                        c.oauth.refresh_token = refresh_token.clone();
+                    }
+                    c.oauth.expires_at_unix = tok_expires_at;
+                    Ok(())
+                })
+                .await
+            {
+                bg_state
+                    .logs
+                    .error("auth", format!("Failed saving OAuth2 token: {}", e));
+            } else {
+                bg_state
+                    .logs
+                    .info("auth", "OAuth2 access_token obtained and persisted");
+            }
+
+            // 2) Fetch /userinfo to sync frpc usertoken and VIP status
+            match client.get_userinfo(&access_token).await {
+                Ok(user_info) => {
+                    let frpc_usertoken = user_info.usertoken.clone();
+                    if !frpc_usertoken.trim().is_empty() {
+                        let _ = bg_state
+                            .config
+                            .update(|c| {
+                                c.chmlfrp_token = frpc_usertoken;
+                                Ok(())
+                            })
+                            .await;
+                    }
+                    bg_state.logs.info(
+                        "auth",
+                        format!(
+                            "ChmlFrp OAuth2 authorized as {} ({})",
+                            user_info.username, user_info.usergroup
+                        ),
+                    );
+                    let mon = bg_state.monitor.clone();
+                    let logs = bg_state.logs.clone();
+                    let c_clone = client.clone();
+                    let at_clone = access_token.clone();
+                    let is_vip = user_info.is_vip();
+                    tokio::spawn(async move {
+                        mon.clear_node_info_cache().await;
+                        if let Err(e) = mon.refresh(&c_clone, Some(&at_clone), is_vip, true).await {
+                            logs.warn("nodes", format!("post-oauth node refresh failed: {}", e));
+                        }
+                    });
+                }
+                Err(e) => {
+                    bg_state.logs.warn(
+                        "auth",
+                        format!("OAuth2 authorized but /userinfo sync failed: {}", e),
+                    );
+                }
+            }
+
+            let mut guard = bg_state.device_auth.write().await;
+            if let Some(ref mut s) = *guard {
+                if s.session_id == sid {
+                    s.status = "authorized".to_string();
+                    s.message = "授权成功！已自动同步账户与节点测速".to_string();
+                }
+            }
+            return;
+        }
+    });
+
+    ok_json(session)
+}
+
+async fn get_device_status(State(state): State<AppState>) -> ApiResult {
+    let guard = state.device_auth.read().await;
+    ok_json(guard.clone())
+}
+
+async fn post_device_cancel(State(state): State<AppState>) -> ApiResult {
+    *state.device_auth.write().await = None;
+    ok_json(serde_json::json!({ "cancelled": true }))
+}
+
+async fn post_oauth_logout(State(state): State<AppState>) -> ApiResult {
+    *state.device_auth.write().await = None;
+    state
+        .config
+        .update(|c| {
+            c.oauth.access_token.clear();
+            c.oauth.refresh_token.clear();
+            c.oauth.expires_at_unix = 0;
+            Ok(())
+        })
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    state.monitor.clear_node_info_cache().await;
+    state.logs.info("auth", "Cleared ChmlFrp OAuth2 session");
+    ok_json(serde_json::json!({ "logged_out": true }))
+}
+
+async fn get_userinfo(State(state): State<AppState>) -> ApiResult {
+    let cfg = state.config.get().await;
+    let auth = ensure_api_auth(&state.config, Some(&state.logs))
+        .await
+        .map_err(|e| err_json(StatusCode::UNAUTHORIZED, e))?;
+    let client = ChmlFrpClient::new(&cfg.chmlfrp_base_url)
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let info = client
+        .get_userinfo(&auth.api_token)
+        .await
+        .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
+    if cfg.chmlfrp_token.trim().is_empty() && !info.usertoken.trim().is_empty() {
+        let utok = info.usertoken.clone();
+        let _ = state
+            .config
+            .update(|c| {
+                c.chmlfrp_token = utok;
+                Ok(())
+            })
+            .await;
+    }
+    ok_json(info)
+}
+
+async fn get_nodes(State(state): State<AppState>) -> ApiResult {
+    let mut nodes = state.monitor.list_nodes().await;
+    if nodes.is_empty() {
+        let cfg = state.config.get().await;
+        let client = ChmlFrpClient::new(&cfg.chmlfrp_base_url)
+            .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        let api_tok = ensure_api_auth(&state.config, Some(&state.logs))
+            .await
+            .ok()
+            .map(|a| a.api_token);
+        let (tok_opt, is_vip) = match api_tok.as_deref() {
+            Some(tok) => {
+                let vip = client
+                    .get_userinfo(tok)
+                    .await
+                    .map(|u| u.is_vip())
+                    .unwrap_or(false);
+                (Some(tok), vip)
+            }
+            None => (None, false),
+        };
+        nodes = state
+            .monitor
+            .refresh(&client, tok_opt, is_vip, true)
+            .await
+            .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
+    }
+    ok_json(nodes)
+}
+
+async fn post_nodes_refresh(State(state): State<AppState>) -> ApiResult {
+    let cfg = state.config.get().await;
+    let client = ChmlFrpClient::new(&cfg.chmlfrp_base_url)
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let api_tok = ensure_api_auth(&state.config, Some(&state.logs))
+        .await
+        .ok()
+        .map(|a| a.api_token);
+    let (tok_opt, is_vip) = match api_tok.as_deref() {
+        Some(tok) => {
+            let vip = client
+                .get_userinfo(tok)
+                .await
+                .map(|u| u.is_vip())
+                .unwrap_or(false);
+            (Some(tok), vip)
+        }
+        None => (None, false),
+    };
+    let nodes = state
+        .monitor
+        .refresh(&client, tok_opt, is_vip, true)
+        .await
+        .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
+    ok_json(nodes)
+}
+
+async fn get_node_detail(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> ApiResult {
+    let cfg = state.config.get().await;
+    let client = ChmlFrpClient::new(&cfg.chmlfrp_base_url)
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    let node_info = match ensure_api_auth(&state.config, Some(&state.logs)).await {
+        Ok(auth) => state
+            .monitor
+            .get_or_fetch_node_info(&client, &auth.api_token, &name)
+            .await
+            .ok(),
+        Err(_) => None,
+    };
+
+    let status_info = client.get_node_status_info(&name).await.ok();
+    let uptime = client.get_node_uptime(&name, 7).await.ok();
+
+    ok_json(serde_json::json!({
+        "name": name,
+        "node_info": node_info,
+        "status_info": status_info,
+        "uptime": uptime,
+    }))
+}
+
+async fn get_rules(State(state): State<AppState>) -> ApiResult {
+    let cfg = state.config.get().await;
+    let runtimes = state.supervisor.runtime_views().await;
+    let rt_map: std::collections::HashMap<String, _> = runtimes
+        .into_iter()
+        .map(|r| (r.rule_id.clone(), r))
+        .collect();
+    let mut items = Vec::with_capacity(cfg.rules.len());
+    for rule in cfg.rules {
+        let rt = rt_map.get(&rule.id);
+        let cert = if rule.port_type == PortType::Https && rule.tls.auto_cert {
+            let doms = resolve_rule_domains(&rule);
+            if doms.is_empty() {
+                None
+            } else {
+                state.certs.inspect_domains(&doms).await
+            }
+        } else {
+            None
+        };
+        items.push(serde_json::json!({
+            "rule": rule,
+            "runtime": rt,
+            "cert": cert,
+        }));
+    }
+    ok_json(items)
+}
+
+async fn create_rule(
+    State(state): State<AppState>,
+    Json(mut rule): Json<ManagedRule>,
+) -> ApiResult {
+    rule.id = generate_short_id();
+    rule.active_tunnel_id = None;
+    rule.active_tunnel_name = None;
+    rule.active_node = None;
+    rule.active_remote_port = None;
+    if rule.local_ip.trim().is_empty() {
+        rule.local_ip = "127.0.0.1".to_string();
+    }
+    if rule.protocol.trim().is_empty() {
+        rule.protocol = "tcp".to_string();
+    }
+
+    let saved = rule.clone();
+    state
+        .config
+        .update(|cfg| {
+            cfg.rules.push(rule);
+            Ok(())
+        })
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    state.supervisor.sync_rule_entry(&saved).await;
+    state
+        .logs
+        .info("rules", format!("Created rule '{}' ({})", saved.name, saved.id));
+    ok_json(saved)
+}
+
+async fn update_rule(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(mut updated): Json<ManagedRule>,
+) -> ApiResult {
+    updated.id = id.clone();
+    let saved = state
+        .config
+        .update(|cfg| {
+            let existing = cfg
+                .rules
+                .iter_mut()
+                .find(|r| r.id == id)
+                .ok_or_else(|| anyhow::anyhow!("rule '{}' not found", id))?;
+            updated.active_tunnel_id = existing.active_tunnel_id;
+            updated.active_tunnel_name = existing.active_tunnel_name.clone();
+            updated.active_node = existing.active_node.clone();
+            updated.active_remote_port = existing.active_remote_port;
+            *existing = updated.clone();
+            Ok(())
+        })
+        .await
+        .map_err(|e| err_json(StatusCode::NOT_FOUND, e))?;
+
+    let rule = saved
+        .rules
+        .into_iter()
+        .find(|r| r.id == id)
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "rule not found"))?;
+    ok_json(rule)
+}
+
+#[derive(Deserialize)]
+struct DeleteRuleQuery {
+    delete_remote: Option<bool>,
+}
+
+async fn delete_rule(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<DeleteRuleQuery>,
+) -> ApiResult {
+    state
+        .supervisor
+        .delete_rule(&id, q.delete_remote.unwrap_or(true))
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    state.logs.info("rules", format!("Deleted rule '{}'", id));
+    ok_json(serde_json::json!({ "deleted": id }))
+}
+
+async fn start_rule(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    state
+        .supervisor
+        .start_rule(&id)
+        .await
+        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
+    ok_json(serde_json::json!({ "started": id }))
+}
+
+async fn stop_rule(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<DeleteRuleQuery>,
+) -> ApiResult {
+    state
+        .supervisor
+        .stop_rule(&id, q.delete_remote.unwrap_or(false))
+        .await
+        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
+    ok_json(serde_json::json!({ "stopped": id }))
+}
+
+async fn switch_rule(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    state
+        .supervisor
+        .switch_rule_now(&id)
+        .await
+        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
+    ok_json(serde_json::json!({ "switching": id }))
+}
+
+#[derive(Deserialize)]
+struct RenewCertQuery {
+    force: Option<bool>,
+}
+
+async fn post_renew_rule_cert(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<RenewCertQuery>,
+) -> ApiResult {
+    let info = state
+        .supervisor
+        .renew_rule_cert(&id, q.force.unwrap_or(false))
+        .await
+        .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
+    ok_json(info)
+}
+
+async fn get_certs(State(state): State<AppState>) -> ApiResult {
+    let certs = state.certs.list_all_certs().await;
+    ok_json(certs)
+}
+
+async fn get_update_status(State(state): State<AppState>) -> ApiResult {
+    ok_json(state.updater.status().await)
+}
+
+async fn post_update_check(State(state): State<AppState>) -> ApiResult {
+    let cfg = state.config.get().await;
+    let st = state
+        .updater
+        .check_for_update(&cfg)
+        .await
+        .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
+    ok_json(st)
+}
+
+#[derive(Deserialize)]
+struct ApplyUpdateQuery {
+    force: Option<bool>,
+}
+
+async fn post_update_apply(
+    State(state): State<AppState>,
+    Query(q): Query<ApplyUpdateQuery>,
+) -> ApiResult {
+    let cfg = state.config.get().await;
+    let st = state
+        .updater
+        .apply_update(&cfg, q.force.unwrap_or(false))
+        .await
+        .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
+    ok_json(st)
+}
+
+async fn get_tunnels(State(state): State<AppState>) -> ApiResult {
+    let cfg = state.config.get().await;
+    let auth = ensure_api_auth(&state.config, Some(&state.logs))
+        .await
+        .map_err(|e| err_json(StatusCode::UNAUTHORIZED, e))?;
+    let client = ChmlFrpClient::new(&cfg.chmlfrp_base_url)
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let list = client
+        .get_tunnels(&auth.api_token)
+        .await
+        .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
+    ok_json(list)
+}
+
+async fn create_remote_tunnel(
+    State(state): State<AppState>,
+    Json(req): Json<CreateTunnelRequest>,
+) -> ApiResult {
+    let cfg = state.config.get().await;
+    let auth = ensure_api_auth(&state.config, Some(&state.logs))
+        .await
+        .map_err(|e| err_json(StatusCode::UNAUTHORIZED, e))?;
+    let client = ChmlFrpClient::new(&cfg.chmlfrp_base_url)
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let msg = client
+        .create_tunnel(&auth.api_token, &req)
+        .await
+        .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
+    ok_json(serde_json::json!({ "msg": msg }))
+}
+
+async fn update_remote_tunnel(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(mut req): Json<UpdateTunnelRequest>,
+) -> ApiResult {
+    let cfg = state.config.get().await;
+    let auth = ensure_api_auth(&state.config, Some(&state.logs))
+        .await
+        .map_err(|e| err_json(StatusCode::UNAUTHORIZED, e))?;
+    req.tunnelid = id;
+    let client = ChmlFrpClient::new(&cfg.chmlfrp_base_url)
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let msg = client
+        .update_tunnel(&auth.api_token, &req)
+        .await
+        .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
+    ok_json(serde_json::json!({ "msg": msg }))
+}
+
+#[derive(Deserialize)]
+struct TunnelConfigQuery {
+    node: String,
+    tunnel_names: Option<String>,
+    protocol: Option<String>,
+    format: Option<String>,
+}
+
+async fn get_remote_tunnel_config(
+    State(state): State<AppState>,
+    Query(q): Query<TunnelConfigQuery>,
+) -> ApiResult {
+    let cfg = state.config.get().await;
+    let auth = ensure_api_auth(&state.config, Some(&state.logs))
+        .await
+        .map_err(|e| err_json(StatusCode::UNAUTHORIZED, e))?;
+    let client = ChmlFrpClient::new(&cfg.chmlfrp_base_url)
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let content = client
+        .get_tunnel_config(
+            &auth.api_token,
+            &q.node,
+            q.tunnel_names.as_deref(),
+            q.protocol.as_deref().unwrap_or("tcp"),
+            q.format.as_deref().unwrap_or("toml"),
+        )
+        .await
+        .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
+    ok_json(serde_json::json!({ "config": content }))
+}
+
+async fn delete_remote_tunnel(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult {
+    let cfg = state.config.get().await;
+    let auth = ensure_api_auth(&state.config, Some(&state.logs))
+        .await
+        .map_err(|e| err_json(StatusCode::UNAUTHORIZED, e))?;
+    let client = ChmlFrpClient::new(&cfg.chmlfrp_base_url)
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let msg = client
+        .delete_tunnel(&auth.api_token, id)
+        .await
+        .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
+    ok_json(serde_json::json!({ "msg": msg }))
+}
+
+async fn offline_remote_tunnel(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> ApiResult {
+    let cfg = state.config.get().await;
+    let auth = ensure_api_auth(&state.config, Some(&state.logs))
+        .await
+        .map_err(|e| err_json(StatusCode::UNAUTHORIZED, e))?;
+    let client = ChmlFrpClient::new(&cfg.chmlfrp_base_url)
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let msg = client
+        .offline_tunnel(&auth.api_token, &name)
+        .await
+        .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
+    ok_json(serde_json::json!({ "msg": msg }))
+}
+
+async fn get_dns_domains(State(state): State<AppState>) -> ApiResult {
+    let cfg = state.config.get().await;
+    let dns = AliyunDnsClient::new(&cfg.aliyun.access_key_id, &cfg.aliyun.access_key_secret)
+        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
+    let domains = dns
+        .describe_domains()
+        .await
+        .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
+    ok_json(domains)
+}
+
+#[derive(Deserialize)]
+struct DnsRecordsQuery {
+    domain: String,
+    rr: Option<String>,
+}
+
+async fn get_dns_records(
+    State(state): State<AppState>,
+    Query(q): Query<DnsRecordsQuery>,
+) -> ApiResult {
+    let cfg = state.config.get().await;
+    let dns = AliyunDnsClient::new(&cfg.aliyun.access_key_id, &cfg.aliyun.access_key_secret)
+        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
+    let records = dns
+        .describe_domain_records(&q.domain, q.rr.as_deref(), None)
+        .await
+        .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
+    ok_json(records)
+}
+
+#[derive(Deserialize)]
+struct DnsUpsertInput {
+    domain: String,
+    rr: String,
+    record_type: String,
+    value: String,
+    ttl: Option<u32>,
+    priority: Option<u16>,
+}
+
+async fn create_dns_record(
+    State(state): State<AppState>,
+    Json(input): Json<DnsUpsertInput>,
+) -> ApiResult {
+    let cfg = state.config.get().await;
+    let dns = AliyunDnsClient::new(&cfg.aliyun.access_key_id, &cfg.aliyun.access_key_secret)
+        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
+    let ttl = input.ttl.unwrap_or(cfg.aliyun.default_ttl);
+    let id = dns
+        .add_domain_record(
+            &input.domain,
+            &input.rr,
+            &input.record_type,
+            &input.value,
+            ttl,
+            input.priority,
+        )
+        .await
+        .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
+    ok_json(serde_json::json!({ "record_id": id }))
+}
+
+async fn update_dns_record(
+    State(state): State<AppState>,
+    Path(record_id): Path<String>,
+    Json(input): Json<DnsUpsertInput>,
+) -> ApiResult {
+    let cfg = state.config.get().await;
+    let dns = AliyunDnsClient::new(&cfg.aliyun.access_key_id, &cfg.aliyun.access_key_secret)
+        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
+    let ttl = input.ttl.unwrap_or(cfg.aliyun.default_ttl);
+    dns.update_domain_record(
+        &record_id,
+        &input.rr,
+        &input.record_type,
+        &input.value,
+        ttl,
+        input.priority,
+    )
+    .await
+    .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
+    ok_json(serde_json::json!({ "updated": record_id }))
+}
+
+async fn delete_dns_record(
+    State(state): State<AppState>,
+    Path(record_id): Path<String>,
+) -> ApiResult {
+    let cfg = state.config.get().await;
+    let dns = AliyunDnsClient::new(&cfg.aliyun.access_key_id, &cfg.aliyun.access_key_secret)
+        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
+    dns.delete_domain_record(&record_id)
+        .await
+        .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
+    ok_json(serde_json::json!({ "deleted": record_id }))
+}
+
+#[derive(Deserialize)]
+struct LogsQuery {
+    limit: Option<usize>,
+}
+
+async fn get_logs(State(state): State<AppState>, Query(q): Query<LogsQuery>) -> ApiResult {
+    ok_json(state.logs.recent(q.limit.unwrap_or(150)))
+}
+
+fn read_process_rss_kb() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(content) = std::fs::read_to_string("/proc/self/status") {
+            for line in content.lines() {
+                if let Some(rest) = line.strip_prefix("VmRSS:") {
+                    if let Some(num) = rest.split_whitespace().next() {
+                        if let Ok(kb) = num.parse::<u64>() {
+                            return Some(kb);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}

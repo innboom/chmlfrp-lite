@@ -1,0 +1,1279 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChmlFrp Lite · 极简守护面板</title>
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--card2:#0b1220;--border:#334155;--text:#e2e8f0;--muted:#94a3b8;--pri:#38bdf8;--ok:#22c55e;--warn:#f59e0b;--err:#ef4444;--purp:#a855f7}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);font-size:14px;line-height:1.5}
+header{background:var(--card2);border-bottom:1px solid var(--border);padding:12px 20px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+.brand{font-size:16px;font-weight:700;display:flex;align-items:center;gap:10px}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;background:#1e293b;border:1px solid var(--border)}
+.b-ok{background:rgba(34,197,94,.15);color:#4ade80;border-color:rgba(34,197,94,.4)}
+.b-warn{background:rgba(245,158,11,.15);color:#fbbf24;border-color:rgba(245,158,11,.4)}
+.b-err{background:rgba(239,68,68,.15);color:#f87171;border-color:rgba(239,68,68,.4)}
+.b-pri{background:rgba(56,189,248,.15);color:#38bdf8;border-color:rgba(56,189,248,.4)}
+.b-vip{background:rgba(168,85,247,.15);color:#c084fc;border-color:rgba(168,85,247,.4)}
+nav{display:flex;gap:6px;padding:10px 20px;background:var(--card2);border-bottom:1px solid var(--border);overflow-x:auto}
+nav button{background:transparent;color:var(--muted);border:1px solid transparent;padding:7px 14px;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600}
+nav button.active{background:var(--card);color:var(--pri);border-color:var(--border)}
+main{max-width:1360px;margin:0 auto;padding:18px}
+.tab{display:none}.tab.active{display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:16px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px;margin-bottom:16px}
+.card h3{margin:0 0 12px;font-size:15px;display:flex;justify-content:space-between;align-items:center}
+label{display:block;font-size:12px;color:var(--muted);margin:8px 0 4px}
+input,select,textarea{width:100%;background:var(--card2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px 10px;font-size:13px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--pri)}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1;min-width:140px}
+.btn{background:var(--pri);color:#0f172a;border:none;border-radius:6px;padding:8px 14px;font-weight:600;cursor:pointer;font-size:13px}
+.btn:hover{opacity:.9}
+.btn-sec{background:#334155;color:var(--text)}
+.btn-ok{background:var(--ok);color:#052e16}
+.btn-warn{background:var(--warn);color:#451a03}
+.btn-err{background:var(--err);color:#fff}
+.btn-sm{padding:4px 9px;font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:9px 10px;border-bottom:1px solid var(--border);text-align:left;vertical-align:middle}
+th{color:var(--muted);font-weight:600;cursor:pointer;user-select:none;white-space:nowrap}
+th:hover{color:var(--pri)}
+tr:hover td{background:rgba(255,255,255,.02)}
+.scroll-x{overflow-x:auto}
+.muted{color:var(--muted);font-size:12px}
+.chk{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:13px;cursor:pointer}
+.chk input{width:auto}
+.modal-bg{display:none;position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:50;align-items:center;justify-content:center;padding:16px}
+.modal-bg.open{display:flex}
+.modal{background:var(--card);border:1px solid var(--border);border-radius:10px;max-width:760px;width:100%;max-height:88vh;overflow-y:auto;padding:18px}
+.logbox{background:#020617;border:1px solid var(--border);border-radius:6px;padding:10px;font-family:monospace;font-size:12px;max-height:420px;overflow:auto;white-space:pre-wrap}
+#toast{position:fixed;right:18px;bottom:18px;background:#020617;border:1px solid var(--pri);padding:10px 16px;border-radius:8px;display:none;z-index:99;max-width:420px}
+.stat-kv{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed rgba(148,163,184,.2);gap:12px}
+.tag-wrap{display:flex;flex-wrap:wrap;gap:4px}
+.note-line{max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tpl-wrap{background:var(--card2);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:12px}
+.tpl-bar{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.tpl-btn{background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:999px;padding:5px 11px;font-size:12px;font-weight:600;cursor:pointer;transition:.15s}
+.tpl-btn:hover{border-color:var(--pri);color:var(--pri)}
+.tpl-btn.active{background:rgba(56,189,248,.16);color:var(--pri);border-color:var(--pri)}
+.tpl-hint{margin-top:8px;font-size:12px;color:#7dd3fc;line-height:1.45}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span>ChmlFrp Lite</span>
+    <span id="hdrVer" class="badge" style="cursor:pointer" onclick="switchTab('overview')">v--</span>
+    <span id="hdrRss" class="badge b-pri">RSS: --</span>
+    <span id="hdrFrpc" class="badge">frpc: --</span>
+    <span id="hdrUser" class="badge">--</span>
+  </div>
+  <div style="display:flex;gap:8px;align-items:center">
+    <input id="authInput" type="password" placeholder="Web 访问密码(如已设置)" style="width:180px;padding:5px 8px">
+    <button class="btn btn-sec btn-sm" onclick="saveAuth()">应用</button>
+  </div>
+</header>
+<nav>
+  <button class="active" data-tab="overview" onclick="switchTab('overview')">概览与配置</button>
+  <button data-tab="nodes" onclick="switchTab('nodes')">节点中心</button>
+  <button data-tab="rules" onclick="switchTab('rules')">托管规则 (1s守护)</button>
+  <button data-tab="tunnels" onclick="switchTab('tunnels')">远端隧道</button>
+  <button data-tab="dnslogs" onclick="switchTab('dnslogs')">阿里云 DNS & 日志</button>
+</nav>
+<main>
+  <!-- TAB 1: OVERVIEW & CONFIG -->
+  <section id="tab-overview" class="tab active">
+    <div class="grid">
+      <div class="card">
+        <h3>ChmlFrp 账户状态
+          <span style="display:flex;gap:6px">
+            <button class="btn btn-sm" onclick="startDeviceAuth()">网页一键授权登录</button>
+            <button class="btn btn-sec btn-sm" onclick="loadUserInfo()">刷新验证</button>
+            <button class="btn btn-err btn-sm" onclick="logoutOAuth()">退出授权</button>
+          </span>
+        </h3>
+        <div id="oauthBox" style="display:none;background:var(--card2);border:1px solid var(--pri);border-radius:8px;padding:12px;margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div>
+              <div>授权码：<b id="oauthCode" style="font-size:18px;letter-spacing:2px;color:var(--pri)">--</b></div>
+              <div id="oauthStatus" class="muted">请在打开的页面确认授权，系统正在自动轮询...</div>
+            </div>
+            <div style="display:flex;gap:8px">
+              <a id="oauthLink" href="#" target="_blank" rel="noopener" class="btn btn-ok btn-sm" style="text-decoration:none">打开授权页面</a>
+              <button class="btn btn-sec btn-sm" onclick="cancelDeviceAuth()">取消</button>
+            </div>
+          </div>
+        </div>
+        <div id="userInfoBox" class="muted">请点击上方「网页一键授权登录」完成 ChmlFrp 账号授权。</div>
+      </div>
+      <div class="card">
+        <h3>运行环境状态
+          <span style="display:flex;gap:6px">
+            <button class="btn btn-sec btn-sm" onclick="checkUpdate()">检查更新</button>
+            <button class="btn btn-sec btn-sm" onclick="loadHealth()">刷新</button>
+          </span>
+        </h3>
+        <div id="healthBox" class="muted">加载中...</div>
+        <div id="updateBox" style="display:none;margin-top:10px;padding:10px 12px;background:var(--card2);border:1px solid var(--border);border-radius:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div id="updateMsg" style="font-size:13px"></div>
+            <button id="btnApplyUpdate" class="btn btn-ok btn-sm" style="display:none" onclick="applyUpdate()">一键更新并重启</button>
+          </div>
+          <div id="updateNotes" class="muted" style="margin-top:6px;white-space:pre-wrap;max-height:110px;overflow:auto;display:none"></div>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>核心配置</h3>
+      <div class="row">
+        <div><label>ChmlFrp API 地址</label><input id="cfgBaseUrl"></div>
+        <div><label>frpc usertoken（授权登录后自动填入，仅用于隧道启动）</label><input id="cfgToken" placeholder="授权后自动获取，或手动粘贴"></div>
+        <div><label>Web 访问密码（留空不设密码，**** 不改）</label><input id="cfgWebPwd" type="password"></div>
+      </div>
+      <div class="row">
+        <div><label>frpc 路径</label><input id="cfgFrpcPath"></div>
+        <div><label>frpc 配置格式</label><select id="cfgFrpcFmt"><option value="toml">TOML (新版推荐)</option><option value="ini">INI (0.51.x 兼容)</option></select></div>
+        <div><label>GOGC</label><input id="cfgGogc" type="number"></div>
+        <div><label>GOMEMLIMIT</label><input id="cfgGomem" placeholder="12MiB"></div>
+      </div>
+      <div class="row">
+        <div><label>阿里云 AccessKeyId</label><input id="cfgAliId" placeholder="RAM 子账号 AK"></div>
+        <div><label>阿里云 AccessKeySecret</label><input id="cfgAliSec" type="password" placeholder="RAM 子账号 SK"></div>
+        <div><label>默认 DNS TTL (秒)</label><input id="cfgAliTtl" type="number"></div>
+      </div>
+      <div class="row">
+        <div><label>ACME 联系邮箱 (可选，用于到期提醒)</label><input id="cfgAcmeEmail" placeholder="you@example.com"></div>
+        <div><label>ACME CA 环境 (Let's Encrypt)</label><select id="cfgAcmeEnv"><option value="production">正式环境 (Production · 浏览器受信任)</option><option value="staging">测试环境 (Staging · 调试不限流)</option></select></div>
+        <div><label>证书提前续签天数</label><input id="cfgAcmeRenewDays" type="number" min="1" max="60"></div>
+      </div>
+      <div class="row">
+        <div><label>GitHub 更新仓库 (owner/repo)</label><input id="cfgUpdRepo" placeholder="例如 yourname/chmlfrp-lite"></div>
+        <div><label>GitHub Token (私有仓库必填，**** 不改)</label><input id="cfgUpdToken" type="password" placeholder="可选 ghp_..."></div>
+        <div><label>下载加速前缀 (国内公有仓库可选)</label><input id="cfgUpdMirror" placeholder="https://ghfast.top/"></div>
+        <div><label>检查更新间隔 (小时)</label><input id="cfgUpdHours" type="number" min="1" max="168"></div>
+      </div>
+      <div class="row">
+        <label class="chk"><input type="checkbox" id="cfgUpdAuto"> 检测到新版后后台自动下载并重启更新</label>
+        <label class="chk"><input type="checkbox" id="cfgUpdPre"> 接收预发布版 (Pre-release)</label>
+      </div>
+      <div class="row">
+        <div><label>健康检测间隔 (ms)</label><input id="cfgCheckMs" type="number"></div>
+        <div><label>连续失败触发切换次数</label><input id="cfgFailThreshold" type="number"></div>
+        <div><label>故障节点冷却秒数</label><input id="cfgCooldown" type="number"></div>
+        <div><label>节点刷新间隔 (秒)</label><input id="cfgNodeRefresh" type="number"></div>
+        <div><label>TCP 测速间隔 (秒)</label><input id="cfgPingInterval" type="number"></div>
+        <div><label>外网端口探活间隔 (秒)</label><input id="cfgExtProbe" type="number"></div>
+      </div>
+      <div style="margin-top:14px;display:flex;gap:10px">
+        <button class="btn" onclick="saveConfig()">保存配置</button>
+        <button class="btn btn-sec" onclick="testAliyun()">测试阿里云凭据</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: NODES -->
+  <section id="tab-nodes" class="tab">
+    <div class="card">
+      <h3>节点列表（点击表头自由排序）
+        <span style="display:flex;gap:8px">
+          <button class="btn btn-sm" onclick="refreshNodes()">立即刷新 + TCP测速</button>
+        </span>
+      </h3>
+      <div id="nodePingHint" class="muted" style="margin-bottom:10px"></div>
+      <div class="row" style="margin-bottom:10px">
+        <div><input id="nodeSearch" placeholder="搜索 #ID/节点名/地区/备注..." oninput="renderNodes()"></div>
+        <div><select id="nodeWeb" onchange="renderNodes()"><option value="all">建站: 全部</option><option value="yes">可建站</option><option value="no">不可建站</option></select></div>
+        <div><select id="nodeRegion" onchange="renderNodes()"><option value="all">全部地区</option><option value="china">国内带宽</option><option value="overseas">国外带宽</option></select></div>
+        <div><select id="nodeGroup" onchange="renderNodes()"><option value="all">全部权限</option><option value="user">非会员节点 (user)</option><option value="vip">会员节点 (vip)</option></select></div>
+        <div><select id="nodeCap" onchange="renderNodes()"><option value="all">全部特性</option><option value="udp">允许 UDP</option><option value="no_udp">禁止 UDP</option><option value="fangyu">有防御 (≥5Gbps)</option><option value="no_fangyu">无防御</option><option value="ipv6">支持 IPv6</option><option value="quic">支持 QUIC</option><option value="no_white">免过白</option></select></div>
+        <div><select id="nodeOnline" onchange="renderNodes()"><option value="online">仅在线</option><option value="all">含离线</option></select></div>
+      </div>
+      <div class="scroll-x">
+        <table>
+          <thead><tr>
+            <th onclick="sortNodes('id')">#ID ↕</th>
+            <th onclick="sortNodes('name')">节点名 ↕</th>
+            <th onclick="sortNodes('area')">地区 / 带宽 ↕</th>
+            <th onclick="sortNodes('nodegroup')">权限 ↕</th>
+            <th onclick="sortNodes('state')">状态 ↕</th>
+            <th onclick="sortNodes('latency_ms')">延迟(ms) ↕</th>
+            <th onclick="sortNodes('bandwidth_usage_percent')">带宽负载 ↕</th>
+            <th onclick="sortNodes('cpu_usage')">CPU ↕</th>
+            <th onclick="sortNodes('client_counts')">客户端/连接 ↕</th>
+            <th onclick="sortNodes('score_hint')">综合分 ↕</th>
+            <th onclick="sortNodes('web')">能力 / 限制 (建站↕)</th>
+            <th>操作</th>
+          </tr></thead>
+          <tbody id="nodesBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: RULES -->
+  <section id="tab-rules" class="tab">
+    <div class="card">
+      <h3>托管穿透规则（自动选优 + 阿里云 DNS + 1 秒断线自动切换并删旧隧道）
+        <button class="btn btn-sm" onclick="openRuleModal(null)">+ 新建托管规则</button>
+      </h3>
+      <div class="scroll-x">
+        <table>
+          <thead><tr>
+            <th>名称 / ID</th>
+            <th>协议 & 本地目标</th>
+            <th>当前节点 & 公网地址</th>
+            <th>状态</th>
+            <th>DNS 同步</th>
+            <th>切节点次数</th>
+            <th>操作</th>
+          </tr></thead>
+          <tbody id="rulesBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: REMOTE TUNNELS -->
+  <section id="tab-tunnels" class="tab">
+    <div class="card">
+      <h3>ChmlFrp 远端全部隧道
+        <span style="display:flex;gap:8px">
+          <button class="btn btn-sec btn-sm" onclick="loadTunnels()">刷新</button>
+          <button class="btn btn-sm" onclick="openTunnelModal()">+ 手动建隧道</button>
+        </span>
+      </h3>
+      <div class="scroll-x">
+        <table>
+          <thead><tr>
+            <th>ID</th><th>名称</th><th>节点</th><th>类型</th><th>本地</th><th>远端/域名</th><th>状态</th><th>今日流量(入/出)</th><th>操作</th>
+          </tr></thead>
+          <tbody id="tunnelsBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 5: ALIYUN DNS & LOGS -->
+  <section id="tab-dnslogs" class="tab">
+    <div class="card">
+      <h3>阿里云 DNS 解析管理
+        <span style="display:flex;gap:8px;align-items:center">
+          <select id="dnsDomainSelect" style="width:220px" onchange="loadDnsRecords()"></select>
+          <button class="btn btn-sec btn-sm" onclick="loadDnsDomains()">刷新域名</button>
+          <button class="btn btn-sm" onclick="openDnsRecordModal()">+ 添加记录</button>
+        </span>
+      </h3>
+      <div class="scroll-x">
+        <table>
+          <thead><tr><th>RR</th><th>类型</th><th>记录值</th><th>TTL</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody id="dnsBody"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card">
+      <h3>自动 SSL 证书管理 (Let's Encrypt + 阿里云 DNS-01)
+        <button class="btn btn-sec btn-sm" onclick="loadCerts()">刷新证书</button>
+      </h3>
+      <div class="scroll-x">
+        <table>
+          <thead><tr><th>域名</th><th>环境</th><th>颁发者</th><th>有效期至</th><th>剩余天数</th><th>证书文件</th></tr></thead>
+          <tbody id="certsBody"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card">
+      <h3>守护进程实时日志 <button class="btn btn-sec btn-sm" onclick="loadLogs()">刷新</button></h3>
+      <div id="daemonLogBox" class="logbox">加载中...</div>
+    </div>
+  </section>
+</main>
+
+<!-- RULE MODAL -->
+<div id="ruleModal" class="modal-bg">
+  <div class="modal">
+    <h3 style="margin-top:0">托管规则配置 <button class="btn btn-sec btn-sm" onclick="closeModal('ruleModal')">关闭</button></h3>
+    <input type="hidden" id="rId">
+    <div class="tpl-wrap">
+      <div class="muted"><b>快速场景模板</b>（点击一键填充推荐参数，可再按需微调）</div>
+      <div class="tpl-bar">
+        <button type="button" class="tpl-btn" data-preset="https_auto" onclick="applyRulePreset('https_auto')">HTTPS 建站 (自动免费证书)</button>
+        <button type="button" class="tpl-btn" data-preset="http_web" onclick="applyRulePreset('http_web')">HTTP 普通建站</button>
+        <button type="button" class="tpl-btn" data-preset="tcp_port" onclick="applyRulePreset('tcp_port')">单纯 TCP 端口</button>
+        <button type="button" class="tpl-btn" data-preset="ssh" onclick="applyRulePreset('ssh')">Linux SSH (22)</button>
+        <button type="button" class="tpl-btn" data-preset="rdp" onclick="applyRulePreset('rdp')">远程桌面 RDP (3389)</button>
+        <button type="button" class="tpl-btn" data-preset="mc_game" onclick="applyRulePreset('mc_game')">游戏联机 (MC+SRV)</button>
+        <button type="button" class="tpl-btn" data-preset="udp_port" onclick="applyRulePreset('udp_port')">单纯 UDP 端口</button>
+      </div>
+      <div id="rTplHint" class="tpl-hint" style="display:none"></div>
+    </div>
+    <div class="row">
+      <div><label>规则名称 (英文/数字建议)</label><input id="rName" placeholder="web_main"></div>
+      <div><label>隧道协议</label><select id="rType" onchange="toggleRuleTypeFields()"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="http">HTTP</option><option value="https">HTTPS</option></select></div>
+      <div><label>传输协议</label><select id="rProto"><option value="tcp">tcp</option><option value="kcp">kcp</option><option value="quic">quic</option><option value="websocket">websocket</option><option value="wss">wss</option></select></div>
+    </div>
+    <div class="row">
+      <div><label>本地 IP</label><input id="rLocalIp" value="127.0.0.1"></div>
+      <div><label>本地端口</label><input id="rLocalPort" type="number" value="8080"></div>
+      <div id="rRemotePortBox"><label>预设外网端口 (冲突时自动重选)</label><input id="rRemotePort" type="number" placeholder="留空自动分配"></div>
+      <div id="rBandDomainBox" style="display:none"><label>绑定域名 (HTTP/S必填)</label><input id="rBandDomain" placeholder="app.example.com" oninput="syncBandDomainToDns()"></div>
+    </div>
+    <div class="row">
+      <div><label>选节点策略</label><select id="rSelMode" onchange="togglePinNode()"><option value="auto">自动选优</option><option value="pinned">固定节点</option></select></div>
+      <div id="rPinBox" style="display:none"><label>指定节点名</label><input id="rPinNode" placeholder="例如 英国伦敦"></div>
+      <div><label>地区偏好</label><select id="rRegion"><option value="any">不限地区</option><option value="china_only">仅国内</option><option value="overseas_only">仅海外</option></select></div>
+    </div>
+    <div class="row">
+      <label class="chk"><input type="checkbox" id="rEnabled" checked> 启用自动守护</label>
+      <label class="chk"><input type="checkbox" id="rEnc"> 数据加密</label>
+      <label class="chk"><input type="checkbox" id="rComp"> 数据压缩</label>
+      <label class="chk"><input type="checkbox" id="rForceHttps"> 强制HTTPS</label>
+      <label class="chk"><input type="checkbox" id="rForceTls"> 节点TLS传输</label>
+    </div>
+    <div class="row">
+      <label class="chk"><input type="checkbox" id="rDefense"> 必须有高防</label>
+      <label class="chk"><input type="checkbox" id="rIpv6"> 必须支持IPv6</label>
+      <label class="chk"><input type="checkbox" id="rQuic"> 必须支持QUIC</label>
+      <label class="chk"><input type="checkbox" id="rExWhite" checked> 排除需过白节点</label>
+      <label class="chk"><input type="checkbox" id="rDelFirst"> 切换时先删旧后建新</label>
+    </div>
+    <div class="row">
+      <div><label>排除节点 (逗号分隔)</label><input id="rExNodes" placeholder="节点A,节点B"></div>
+      <div><label>额外参数 (INI键=值, 多行)</label><textarea id="rExtra" rows="2" placeholder="bandwidth_limit = 2MB"></textarea></div>
+    </div>
+    <div id="rAutoCertBox" style="display:none;background:var(--card2);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-top:10px">
+      <label class="chk" style="margin-top:0"><input type="checkbox" id="rAutoCert"> <b>自动申请 SSL 证书并开启 HTTPS (Let's Encrypt + 阿里云 DNS-01)</b></label>
+      <div class="muted" style="margin:4px 0 8px">开启后将使用阿里云 DNS 自动申请免费证书，并自动配置 <code>frpc https2http</code>。你本地只需运行普通 HTTP 服务，切换节点无缝生效、到期前自动续签（HTTPS 需选「可建站」节点）。</div>
+      <div><label>Host 头重写 (可选，留空保持原访问域名)</label><input id="rHostRewrite" placeholder="例如 127.0.0.1"></div>
+    </div>
+    <hr style="border:none;border-top:1px solid var(--border);margin:12px 0">
+    <label class="chk"><input type="checkbox" id="rDnsEn"> <b>启用阿里云自动 DNS 解析</b></label>
+    <div class="row">
+      <div><label>完整解析域名</label><input id="rDnsFull" placeholder="mc.example.com"></div>
+      <div><label>主域名 (留空自动匹配)</label><input id="rDnsRoot" placeholder="example.com"></div>
+      <div><label>记录类型</label><select id="rDnsType"><option value="auto">Auto (优先CNAME)</option><option value="cname">CNAME</option><option value="a">A (IPv4)</option><option value="aaaa">AAAA (IPv6)</option></select></div>
+      <div><label>TTL (留空用全局)</label><input id="rDnsTtl" type="number" placeholder="600"></div>
+    </div>
+    <div class="row">
+      <label class="chk"><input type="checkbox" id="rSrvEn"> 自动写 SRV 记录 (TCP/UDP 端口发现)</label>
+      <div><label>SRV 前缀</label><input id="rSrvPrefix" value="_minecraft._tcp"></div>
+    </div>
+    <div style="margin-top:14px;display:flex;gap:10px;justify-content:flex-end">
+      <button class="btn btn-sec" onclick="closeModal('ruleModal')">取消</button>
+      <button class="btn" onclick="saveRule()">保存规则</button>
+    </div>
+  </div>
+</div>
+
+<!-- DETAIL / LOG MODAL -->
+<div id="detailModal" class="modal-bg">
+  <div class="modal">
+    <h3 id="detailTitle" style="margin-top:0">详情 <button class="btn btn-sec btn-sm" onclick="closeModal('detailModal')">关闭</button></h3>
+    <div id="detailBody"></div>
+  </div>
+</div>
+
+<!-- MANUAL TUNNEL MODAL -->
+<div id="tunnelModal" class="modal-bg">
+  <div class="modal">
+    <h3 style="margin-top:0">手动新建远端隧道 <button class="btn btn-sec btn-sm" onclick="closeModal('tunnelModal')">关闭</button></h3>
+    <div class="row">
+      <div><label>隧道名</label><input id="tName"></div>
+      <div><label>节点名</label><input id="tNode"></div>
+      <div><label>类型</label><select id="tType"><option value="tcp">tcp</option><option value="udp">udp</option><option value="http">http</option><option value="https">https</option></select></div>
+    </div>
+    <div class="row">
+      <div><label>本地IP</label><input id="tLocalIp" value="127.0.0.1"></div>
+      <div><label>本地端口</label><input id="tLocalPort" type="number" value="8080"></div>
+      <div><label>外网端口(TCP/UDP)</label><input id="tRemotePort" type="number"></div>
+      <div><label>绑定域名(HTTP/S)</label><input id="tDomain"></div>
+    </div>
+    <div style="margin-top:14px;text-align:right">
+      <button class="btn" onclick="submitManualTunnel()">创建</button>
+    </div>
+  </div>
+</div>
+
+<!-- DNS RECORD MODAL -->
+<div id="dnsModal" class="modal-bg">
+  <div class="modal">
+    <h3 style="margin-top:0">添加 DNS 记录 <button class="btn btn-sec btn-sm" onclick="closeModal('dnsModal')">关闭</button></h3>
+    <div class="row">
+      <div><label>主机记录 RR</label><input id="dRr" placeholder="www 或 @"></div>
+      <div><label>类型</label><select id="dType"><option>A</option><option>CNAME</option><option>AAAA</option><option>SRV</option><option>TXT</option></select></div>
+      <div><label>记录值</label><input id="dVal"></div>
+      <div><label>TTL</label><input id="dTtl" type="number" value="600"></div>
+    </div>
+    <div style="margin-top:14px;text-align:right"><button class="btn" onclick="submitDnsRecord()">保存</button></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+let allNodes = [], allRules = [], sortKey = 'latency_ms', sortAsc = true, hasApiAuth = false, oauthPollTimer = null;
+const authKey = 'chml_lite_auth';
+document.getElementById('authInput').value = localStorage.getItem(authKey) || '';
+
+function saveAuth(){
+  localStorage.setItem(authKey, document.getElementById('authInput').value);
+  toast('访问令牌已保存');
+  initLoad();
+}
+function toast(msg, isErr=false){
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.borderColor = isErr ? 'var(--err)' : 'var(--pri)';
+  el.style.display = 'block';
+  clearTimeout(window._tt);
+  window._tt = setTimeout(()=> el.style.display='none', 3500);
+}
+async function api(path, opts={}){
+  const headers = Object.assign({'Content-Type':'application/json'}, opts.headers||{});
+  const tok = localStorage.getItem(authKey);
+  if(tok) headers['X-Auth-Token'] = tok;
+  const r = await fetch(path, Object.assign({}, opts, {headers}));
+  const j = await r.json().catch(()=>({ok:false,error:'HTTP '+r.status}));
+  if(!r.ok || !j.ok) throw new Error(j.error || ('HTTP '+r.status));
+  return j.data;
+}
+function switchTab(id){
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active', b.dataset.tab===id));
+  document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active', t.id==='tab-'+id));
+  if(id==='nodes') loadNodes();
+  if(id==='rules') loadRules();
+  if(id==='tunnels') loadTunnels();
+  if(id==='dnslogs'){ loadDnsDomains(); loadCerts(); loadLogs(); }
+}
+function closeModal(id){ document.getElementById(id).classList.remove('open'); }
+function fmtBytes(b){
+  if(!b) return '0 B';
+  const u=['B','KB','MB','GB','TB']; let i=0, v=Number(b);
+  while(v>=1024 && i<u.length-1){ v/=1024; i++; }
+  return v.toFixed(1)+' '+u[i];
+}
+function esc(s){ return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+async function loadHealth(){
+  try{
+    const h = await api('/api/health');
+    hasApiAuth = !!h.has_api_auth;
+    document.getElementById('hdrRss').textContent = h.rss_kb ? `RSS: ${(h.rss_kb/1024).toFixed(1)} MB` : 'RSS: Windows';
+    const fr = h.frpc;
+    const hf = document.getElementById('hdrFrpc');
+    hf.textContent = fr.found ? `frpc: ${fr.version||'已就绪'}` : 'frpc: 未找到';
+    hf.className = 'badge ' + (fr.found ? 'b-ok' : 'b-err');
+    renderUpdateInfo(h.version, h.update);
+    document.getElementById('healthBox').innerHTML = `
+      <div class="stat-kv"><span>程序版本</span><b>v${esc(h.version||'--')}</b></div>
+      <div class="stat-kv"><span>运行时间</span><b>${h.uptime_secs}s</b></div>
+      <div class="stat-kv"><span>内存占用 (RSS)</span><b>${h.rss_kb ? (h.rss_kb/1024).toFixed(2)+' MB' : '仅 Linux 统计'}</b></div>
+      <div class="stat-kv"><span>frpc 路径</span><b>${esc(fr.resolved_path)} (${fr.found ? '正常' : '缺失'})</b></div>
+      <div class="stat-kv"><span>OAuth2 授权态</span><b>${h.has_api_auth ? '<span style="color:#4ade80">已授权</span>' : '<span style="color:#f87171">未授权</span>'}</b></div>
+      <div class="stat-kv"><span>frpc usertoken</span><b>${h.has_chmlfrp_token ? '已获取' : '未获取'}</b></div>
+      <div class="stat-kv"><span>阿里云凭据</span><b>${h.has_aliyun_key ? '已配置' : '未配置'}</b></div>
+      <div class="stat-kv"><span>本地 SSL 证书</span><b>${h.cert_count ?? 0} 张</b></div>
+    `;
+  }catch(e){ toast(e.message,true); }
+}
+
+async function loadConfig(){
+  try{
+    const c = await api('/api/config');
+    document.getElementById('cfgBaseUrl').value = c.chmlfrp_base_url;
+    document.getElementById('cfgToken').value = c.chmlfrp_token_masked;
+    document.getElementById('cfgWebPwd').value = c.web_password_set ? '****' : '';
+    document.getElementById('cfgFrpcPath').value = c.frpc_path;
+    document.getElementById('cfgFrpcFmt').value = c.frpc_config_format;
+    document.getElementById('cfgGogc').value = c.frpc_gogc;
+    document.getElementById('cfgGomem').value = c.frpc_gomemlimit;
+    document.getElementById('cfgAliId').value = c.aliyun_access_key_id_masked;
+    document.getElementById('cfgAliSec').value = c.aliyun_access_key_secret_set ? '****' : '';
+    document.getElementById('cfgAliTtl').value = c.aliyun_default_ttl;
+    document.getElementById('cfgAcmeEmail').value = c.acme?.email || '';
+    document.getElementById('cfgAcmeEnv').value = c.acme?.environment || 'production';
+    document.getElementById('cfgAcmeRenewDays').value = c.acme?.renew_before_days ?? 30;
+    document.getElementById('cfgUpdRepo').value = c.update?.github_repo || '';
+    document.getElementById('cfgUpdToken').value = c.update?.github_token_set ? '****' : '';
+    document.getElementById('cfgUpdMirror').value = c.update?.mirror_prefix || '';
+    document.getElementById('cfgUpdHours').value = c.update?.check_interval_hours ?? 6;
+    document.getElementById('cfgUpdAuto').checked = !!c.update?.auto_update;
+    document.getElementById('cfgUpdPre').checked = !!c.update?.include_prerelease;
+    document.getElementById('cfgCheckMs').value = c.monitor.check_interval_ms;
+    document.getElementById('cfgFailThreshold').value = c.monitor.default_fail_threshold;
+    document.getElementById('cfgCooldown').value = c.monitor.default_cooldown_secs;
+    document.getElementById('cfgNodeRefresh').value = c.monitor.node_refresh_secs;
+    document.getElementById('cfgPingInterval').value = c.monitor.ping_interval_secs;
+    document.getElementById('cfgExtProbe').value = c.monitor.external_probe_interval_secs;
+  }catch(e){ toast(e.message,true); }
+}
+
+function renderUpdateInfo(curVer, u){
+  const hv = document.getElementById('hdrVer');
+  const box = document.getElementById('updateBox');
+  const msgEl = document.getElementById('updateMsg');
+  const btn = document.getElementById('btnApplyUpdate');
+  const notesEl = document.getElementById('updateNotes');
+  const vText = curVer ? `v${curVer}` : 'v--';
+  if(u && u.has_update && u.latest_version){
+    hv.textContent = `${vText} -> 发现新版 v${u.latest_version}`;
+    hv.className = 'badge b-warn';
+  }else{
+    hv.textContent = vText;
+    hv.className = 'badge';
+  }
+  if(!u || (!u.last_checked_at && !u.last_error && u.state === 'idle')){
+    box.style.display = 'none';
+    return;
+  }
+  box.style.display = 'block';
+  msgEl.innerHTML = `${esc(u.message||'')}${u.last_checked_at ? ` <span class="muted">(${esc(u.last_checked_at)})</span>` : ''}`;
+  btn.style.display = u.has_update ? 'inline-block' : 'none';
+  if(u.has_update && u.release_notes){
+    notesEl.textContent = u.release_notes;
+    notesEl.style.display = 'block';
+  }else{
+    notesEl.style.display = 'none';
+  }
+}
+
+async function checkUpdate(){
+  toast('正在检查 GitHub 最新版本...');
+  try{
+    const u = await api('/api/update/check', {method:'POST'});
+    renderUpdateInfo(u.current_version, u);
+    toast(u.message || '检查完成');
+  }catch(e){
+    toast(e.message, true);
+    loadHealth();
+  }
+}
+
+async function applyUpdate(){
+  if(!confirm('确认下载新版本并自动重启 ChmlFrp Lite？（重启约 3 秒内完成）')) return;
+  toast('正在下载并校验更新包，请稍候...');
+  try{
+    const u = await api('/api/update/apply', {method:'POST'});
+    renderUpdateInfo(u.current_version, u);
+    toast('更新包已就绪，正在重启以加载新版本，请稍候...');
+    const oldVer = u.current_version;
+    let tries = 0;
+    const poll = setInterval(async ()=>{
+      tries++;
+      try{
+        const h = await api('/api/health');
+        if(h.uptime_secs <= 15 || (h.version && h.version !== oldVer)){
+          clearInterval(poll);
+          toast(`已重启并运行 v${h.version}，即将刷新页面...`);
+          setTimeout(()=>location.reload(), 600);
+        }
+      }catch(_e){}
+      if(tries > 25){ clearInterval(poll); location.reload(); }
+    }, 1500);
+  }catch(e){
+    toast(e.message, true);
+    loadHealth();
+  }
+}
+
+async function saveConfig(){
+  try{
+    await api('/api/config',{method:'PUT',body:JSON.stringify({
+      chmlfrp_base_url: document.getElementById('cfgBaseUrl').value,
+      chmlfrp_token: document.getElementById('cfgToken').value,
+      web_password: document.getElementById('cfgWebPwd').value,
+      frpc_path: document.getElementById('cfgFrpcPath').value,
+      frpc_config_format: document.getElementById('cfgFrpcFmt').value,
+      frpc_gogc: Number(document.getElementById('cfgGogc').value),
+      frpc_gomemlimit: document.getElementById('cfgGomem').value,
+      aliyun:{
+        access_key_id: document.getElementById('cfgAliId').value,
+        access_key_secret: document.getElementById('cfgAliSec').value,
+        default_ttl: Number(document.getElementById('cfgAliTtl').value),
+      },
+      acme:{
+        email: document.getElementById('cfgAcmeEmail').value.trim(),
+        environment: document.getElementById('cfgAcmeEnv').value,
+        renew_before_days: Number(document.getElementById('cfgAcmeRenewDays').value) || 30,
+      },
+      update:{
+        github_repo: document.getElementById('cfgUpdRepo').value.trim(),
+        github_token: document.getElementById('cfgUpdToken').value,
+        mirror_prefix: document.getElementById('cfgUpdMirror').value.trim(),
+        check_interval_hours: Number(document.getElementById('cfgUpdHours').value) || 6,
+        auto_update: document.getElementById('cfgUpdAuto').checked,
+        include_prerelease: document.getElementById('cfgUpdPre').checked,
+      },
+      monitor:{
+        check_interval_ms: Number(document.getElementById('cfgCheckMs').value),
+        default_fail_threshold: Number(document.getElementById('cfgFailThreshold').value),
+        default_cooldown_secs: Number(document.getElementById('cfgCooldown').value),
+        node_refresh_secs: Number(document.getElementById('cfgNodeRefresh').value),
+        ping_interval_secs: Number(document.getElementById('cfgPingInterval').value),
+        external_probe_interval_secs: Number(document.getElementById('cfgExtProbe').value),
+      }
+    })});
+    toast('配置已保存');
+    loadHealth(); loadUserInfo();
+  }catch(e){ toast(e.message,true); }
+}
+
+async function loadUserInfo(){
+  try{
+    const u = await api('/api/userinfo');
+    document.getElementById('hdrUser').textContent = `${u.username} (${u.usergroup})`;
+    document.getElementById('userInfoBox').innerHTML = `
+      <div class="stat-kv"><span>用户名 / ID</span><b>${esc(u.username)} (#${u.id})</b></div>
+      <div class="stat-kv"><span>权限组 / 实名</span><b>${esc(u.usergroup)} / ${esc(u.realname)}</b></div>
+      <div class="stat-kv"><span>隧道使用</span><b>${u.tunnelCount} / ${u.tunnel}</b></div>
+      <div class="stat-kv"><span>带宽限速</span><b>国内 ${u.bandwidth} Mbps / 国外 ${u.bandwidth*4} Mbps</b></div>
+      <div class="stat-kv"><span>累计流量(上/下)</span><b>${fmtBytes(u.total_upload)} / ${fmtBytes(u.total_download)}</b></div>
+    `;
+  }catch(e){
+    document.getElementById('hdrUser').textContent = '未授权登录';
+    document.getElementById('userInfoBox').innerHTML = `<span class="muted">${esc(e.message)}</span>`;
+  }
+}
+
+function stopDevicePollTimer(){
+  if(oauthPollTimer){ clearInterval(oauthPollTimer); oauthPollTimer = null; }
+}
+
+async function cancelDeviceAuth(){
+  stopDevicePollTimer();
+  document.getElementById('oauthBox').style.display = 'none';
+  try{ await api('/api/auth/device/cancel', {method:'POST'}); }catch(e){}
+}
+
+function renderDeviceSession(d){
+  if(!d){
+    stopDevicePollTimer();
+    document.getElementById('oauthBox').style.display = 'none';
+    return;
+  }
+  const url = d.verification_uri_complete || d.verification_uri;
+  document.getElementById('oauthCode').textContent = d.user_code || '--';
+  document.getElementById('oauthLink').href = url || '#';
+  document.getElementById('oauthStatus').textContent = d.message || '请在浏览器中完成授权...';
+  document.getElementById('oauthBox').style.display = 'block';
+}
+
+function startStatusWatcher(){
+  stopDevicePollTimer();
+  oauthPollTimer = setInterval(async ()=>{
+    try{
+      const s = await api('/api/auth/device/status');
+      if(!s){ stopDevicePollTimer(); return; }
+      renderDeviceSession(s);
+      if(s.status === 'authorized'){
+        stopDevicePollTimer();
+        document.getElementById('oauthBox').style.display = 'none';
+        toast('OAuth2 授权成功！已自动同步 usertoken 并开始节点测速');
+        loadHealth(); loadConfig(); loadUserInfo();
+      }else if(s.status === 'failed'){
+        stopDevicePollTimer();
+        toast(s.message || '授权失败或已过期', true);
+      }
+    }catch(err){
+      document.getElementById('oauthStatus').textContent = '状态检查异常: ' + err.message;
+    }
+  }, 2000);
+}
+
+async function checkDeviceAuthStatus(){
+  try{
+    const s = await api('/api/auth/device/status');
+    if(s && s.status === 'pending'){
+      renderDeviceSession(s);
+      startStatusWatcher();
+    }else if(s && s.status === 'failed'){
+      renderDeviceSession(s);
+    }
+  }catch(e){}
+}
+
+async function startDeviceAuth(){
+  stopDevicePollTimer();
+  document.getElementById('oauthCode').textContent = '申请中...';
+  document.getElementById('oauthStatus').textContent = '正在向轻爪账户中心申请设备授权码...';
+  document.getElementById('oauthBox').style.display = 'block';
+  try{
+    const d = await api('/api/auth/device/start', {method:'POST'});
+    renderDeviceSession(d);
+    const url = d.verification_uri_complete || d.verification_uri;
+    if(url) window.open(url, '_blank', 'noopener');
+    startStatusWatcher();
+  }catch(e){
+    document.getElementById('oauthStatus').textContent = '申请授权码失败: ' + e.message;
+    toast(e.message, true);
+  }
+}
+
+async function logoutOAuth(){
+  stopDevicePollTimer();
+  document.getElementById('oauthBox').style.display = 'none';
+  try{
+    await api('/api/auth/logout', {method:'POST'});
+    toast('已退出 OAuth2 授权');
+    loadHealth(); loadUserInfo();
+  }catch(e){ toast(e.message, true); }
+}
+
+async function testAliyun(){
+  try{
+    const d = await api('/api/dns/domains');
+    toast(`阿里云凭据有效，共 ${d.length} 个域名`);
+  }catch(e){ toast(e.message,true); }
+}
+
+async function loadNodes(){
+  try{
+    await loadHealth();
+    allNodes = await api('/api/nodes');
+    renderNodes();
+  }catch(e){ toast(e.message,true); }
+}
+async function refreshNodes(){
+  try{
+    toast('正在刷新节点并并发 TCP 测速...');
+    await loadHealth();
+    allNodes = await api('/api/nodes/refresh',{method:'POST'});
+    renderNodes();
+    const pinged = allNodes.filter(n=>n.latency_ms!=null).length;
+    if(!hasApiAuth){
+      toast('尚未完成 OAuth2 授权登录，请先在「概览与配置」点击「网页一键授权登录」', true);
+    }else if(pinged===0){
+      toast('测速未获取到延迟，请检查授权是否有效或查看「阿里云 DNS & 日志」', true);
+    }else{
+      toast(`节点测速完成，已测得 ${pinged} 个节点延迟`);
+    }
+  }catch(e){ toast(e.message,true); }
+}
+function sortNodes(k){
+  if(sortKey===k) sortAsc=!sortAsc; else { sortKey=k; sortAsc=true; }
+  renderNodes();
+}
+function renderNodes(){
+  const hint = document.getElementById('nodePingHint');
+  const onlineCnt = allNodes.filter(n=>n.state==='online').length;
+  const pingedCnt = allNodes.filter(n=>n.latency_ms!=null).length;
+  if(!hasApiAuth){
+    hint.innerHTML = '<span class="badge b-warn">提示</span> 尚未完成 ChmlFrp OAuth2 授权登录，公开列表不含节点 IP/端口；请在「概览与配置」点击「网页一键授权登录」后即可自动对全部有权限节点进行 TCP 测速。';
+  }else{
+    hint.innerHTML = `<span class="badge b-ok">已测速 ${pingedCnt} / ${onlineCnt} 个在线节点</span>（注：普通免费账号无法获取 VIP 节点地址，VIP 会员账号可测速全部节点）`;
+  }
+  const q = document.getElementById('nodeSearch').value.trim().toLowerCase();
+  const webF = document.getElementById('nodeWeb').value;
+  const reg = document.getElementById('nodeRegion').value;
+  const grp = document.getElementById('nodeGroup').value;
+  const cap = document.getElementById('nodeCap').value;
+  const onl = document.getElementById('nodeOnline').value;
+  let list = allNodes.filter(n=>{
+    if(onl==='online' && n.state!=='online') return false;
+    if(webF==='yes' && !n.web) return false;
+    if(webF==='no' && n.web) return false;
+    if(reg==='china' && !n.china) return false;
+    if(reg==='overseas' && n.china) return false;
+    if(grp!=='all' && n.nodegroup!==grp) return false;
+    if(cap==='udp' && !n.udp) return false;
+    if(cap==='no_udp' && n.udp) return false;
+    if(cap==='fangyu' && !n.fangyu) return false;
+    if(cap==='no_fangyu' && n.fangyu) return false;
+    if(cap==='ipv6' && !n.ipv6) return false;
+    if(cap==='quic' && !n.quic) return false;
+    if(cap==='no_white' && n.toowhite!==false) return false;
+    if(q && !(`#${n.id} ${n.name} ${n.area} ${n.notes}`).toLowerCase().includes(q)) return false;
+    return true;
+  });
+  list.sort((a,b)=>{
+    let va=a[sortKey], vb=b[sortKey];
+    if(typeof va==='boolean') va=va?1:0;
+    if(typeof vb==='boolean') vb=vb?1:0;
+    if(va==null) va=sortAsc?999999:-999999;
+    if(vb==null) vb=sortAsc?999999:-999999;
+    if(typeof va==='string') return sortAsc?va.localeCompare(vb):vb.localeCompare(va);
+    return sortAsc?(va-vb):(vb-va);
+  });
+  document.getElementById('nodesBody').innerHTML = list.map(n=>{
+    const whiteBadge = n.toowhite===true
+      ? '<span class="badge b-warn" title="此节点需要手动申请域名过白">需过白</span>'
+      : (n.toowhite===false ? '<span class="badge b-ok" title="域名无需备案过白">免过白</span>' : '');
+    const noteHtml = n.notes ? `<div class="muted note-line" title="${esc(n.notes)}">${esc(n.notes)}</div>` : '';
+    return `<tr>
+      <td class="muted">#${n.id}</td>
+      <td><b>${esc(n.name)}</b><div class="muted">${esc(n.ip||'')}</div>${noteHtml}</td>
+      <td>${esc(n.area)} ${n.china?'<span class="badge">国内带宽</span>':'<span class="badge b-pri">国外带宽</span>'}</td>
+      <td><span class="badge ${n.nodegroup==='vip'?'b-vip':'b-pri'}">${n.nodegroup==='vip'?'VIP':'免费'}</span></td>
+      <td><span class="badge ${n.state==='online'?'b-ok':'b-err'}">${n.state==='online'?'在线':'离线'}</span></td>
+      <td>${n.latency_ms!=null?`<b style="color:${n.latency_ms<80?'#4ade80':n.latency_ms<180?'#fbbf24':'#f87171'}">${n.latency_ms}</b>`:'--'}</td>
+      <td>${n.bandwidth_usage_percent.toFixed(0)}%</td>
+      <td>${n.cpu_usage.toFixed(1)}%</td>
+      <td>${n.client_counts} / ${n.cur_counts}</td>
+      <td>${n.score_hint!=null?n.score_hint.toFixed(3):'--'}</td>
+      <td><div class="tag-wrap">
+        ${n.web?'<span class="badge b-ok" title="允许 HTTP/HTTPS 建站">可建站</span>':'<span class="badge b-err" title="不允许 HTTP/HTTPS 建站">不可建站</span>'}
+        ${n.udp?'<span class="badge b-ok">允许UDP</span>':'<span class="badge b-err">禁UDP</span>'}
+        ${n.fangyu?'<span class="badge b-pri" title="≥5Gbps DDOS防御">有防御</span>':'<span class="badge" title="无防御或<5Gbps">无防御</span>'}
+        ${whiteBadge}
+        ${n.ipv6?'<span class="badge b-pri">IPv6</span>':''}
+        ${n.quic?'<span class="badge b-pri">QUIC</span>':''}
+      </div></td>
+      <td><button class="btn btn-sec btn-sm" onclick="showNodeDetail('${esc(n.name)}')">详情</button></td>
+    </tr>`;
+  }).join('');
+}
+
+async function showNodeDetail(name){
+  document.getElementById('detailTitle').childNodes[0].nodeValue = `节点详情: ${name} `;
+  document.getElementById('detailBody').innerHTML = '加载中...';
+  document.getElementById('detailModal').classList.add('open');
+  try{
+    const d = await api('/api/nodes/'+encodeURIComponent(name)+'/detail');
+    const ni = d.node_info;
+    const base = allNodes.find(x=>x.name===name);
+    const nd = d.status_info?.node_details;
+    const up = d.uptime?.[0]?.history_uptime || [];
+    const nodeId = ni?.id ?? base?.id ?? '-';
+    const area = ni?.area ?? base?.area ?? '-';
+    const group = ni?.nodegroup ?? base?.nodegroup ?? '-';
+    const isWeb = ni ? ni.web : base?.web;
+    const isUdp = ni ? ni.udp : base?.udp;
+    const isDefense = ni ? ni.fangyu : base?.fangyu;
+    const isChina = ni ? ni.china : base?.china;
+    const toowhite = ni ? ni.toowhite : base?.toowhite;
+    const ipv6Text = ni?.ipv6 ? esc(ni.ipv6) : (base?.ipv6 ? '支持 IPv6' : '此节点没有公网IPv6');
+    const notes = ni?.notes || base?.notes || '-';
+    let html = `
+      <div class="stat-kv"><span>节点编号 / 地区</span><b>#${esc(nodeId)} / ${esc(area)}</b></div>
+      <div class="stat-kv"><span>权限组</span><span><span class="badge ${group==='vip'?'b-vip':'b-pri'}">${group==='vip'?'VIP (会员节点)':'免费 (非会员节点)'}</span></span></div>
+      <div class="stat-kv"><span>建站 (HTTP/HTTPS)</span><span>${isWeb?'<span class="badge b-ok">可建站 (允许)</span>':'<span class="badge b-err">不可建站 (不允许)</span>'}</span></div>
+      <div class="stat-kv"><span>UDP</span><span>${isUdp?'<span class="badge b-ok">允许</span>':'<span class="badge b-err">不允许</span>'}</span></div>
+      <div class="stat-kv"><span>防御</span><span>${isDefense?'<span class="badge b-ok">有防御 (≥5Gbps DDOS防御)</span>':'<span class="badge b-err">没防御 (无防御或 &lt;5Gbps)</span>'}</span></div>
+      <div class="stat-kv"><span>域名过白</span><span>${toowhite===true?'<span class="badge b-warn">域名需过白（需前往官网申请手动过白）</span>':(toowhite===false?'<span class="badge b-ok">域名无需备案过白</span>':'<span class="muted">需配置密钥后查看</span>')}</span></div>
+      <div class="stat-kv"><span>带宽线路</span><b>${isChina?'国内带宽':'国外带宽'}</b></div>
+      <div class="stat-kv"><span>IPv6 / QUIC</span><b>${ipv6Text} / ${base?.quic?'支持 QUIC':'不支持 QUIC'}</b></div>
+      <div class="stat-kv"><span>备注</span><b>${esc(notes)}</b></div>
+    `;
+    if(ni){
+      html += `<div class="stat-kv"><span>域名 / IP</span><b>${esc(ni.ip)} (${esc(ni.realIp)})</b></div>
+        <div class="stat-kv"><span>frps 端口 / 外网端口范围</span><b>${ni.port} / ${esc(ni.rport)}</b></div>
+        <div class="stat-kv"><span>负载 (1/5/15)</span><b>${ni.load1??'-'} / ${ni.load5??'-'} / ${ni.load15??'-'}</b></div>
+        <div class="stat-kv"><span>frpc 版本</span><b>${esc(ni.version||'-')}</b></div>`;
+    } else {
+      html += '<p class="muted">nodeinfo 详情未返回（可能未配置密钥或普通账号无权查看 VIP 节点连接详情）</p>';
+    }
+    if(nd){
+      html += `<div class="stat-kv"><span>今日流量 (入/出)</span><b>${fmtBytes(nd.total_traffic_in)} / ${fmtBytes(nd.total_traffic_out)}</b></div>`;
+    }
+    if(up.length){
+      html += '<h4 style="margin:12px 0 6px">近期在线率</h4>' + up.map(u=>`<span class="badge" style="margin:2px">${esc(u.recorded_at.slice(0,10))}: ${u.uptime.toFixed(2)}%</span>`).join('');
+    }
+    document.getElementById('detailBody').innerHTML = html;
+  }catch(e){ document.getElementById('detailBody').innerHTML = `<span class="muted">${esc(e.message)}</span>`; }
+}
+
+async function loadRules(){
+  try{ allRules = await api('/api/rules'); renderRules(); }catch(e){ toast(e.message,true); }
+}
+function statusBadge(st){
+  const m = {running:'b-ok',starting:'b-pri',switching:'b-warn',degraded:'b-warn',local_service_down:'b-warn',error:'b-err',stopped:''};
+  return `<span class="badge ${m[st]||''}">${esc(st||'stopped')}</span>`;
+}
+function renderRules(){
+  document.getElementById('rulesBody').innerHTML = allRules.map(({rule, runtime, cert})=>{
+    const rt = runtime || {};
+    let certHtml = '';
+    if(rule.port_type === 'https' && rule.tls?.auto_cert){
+      if(cert){
+        const exp = new Date(cert.not_after_unix * 1000).toLocaleDateString();
+        const cls = cert.days_remaining > 15 ? 'b-ok' : 'b-warn';
+        const tag = cert.is_staging ? 'Staging' : 'SSL';
+        certHtml = `<div><span class="badge ${cls}" title="颁发者: ${esc(cert.issuer)} | 到期: ${esc(exp)}">${tag} 剩 ${cert.days_remaining} 天</span></div>`;
+      } else if(rt.cert_status){
+        certHtml = `<div class="muted">${esc(rt.cert_status)}</div>`;
+      } else {
+        certHtml = `<div><span class="badge">待签发 SSL</span></div>`;
+      }
+    }
+    const certBtn = (rule.port_type === 'https' && rule.tls?.auto_cert)
+      ? `<button class="btn btn-sec btn-sm" onclick="renewRuleCert('${rule.id}')">证书</button>`
+      : '';
+    return `<tr>
+      <td><b>${esc(rule.name)}</b><div class="muted">${esc(rule.id)}</div></td>
+      <td><span class="badge b-pri">${esc(rule.port_type.toUpperCase())}</span> ${esc(rule.local_ip)}:${rule.local_port}${certHtml}</td>
+      <td>${rt.active_node?`<b>${esc(rt.active_node)}</b>`:'--'}<div class="muted">${esc(rt.active_public_addr||'')}</div></td>
+      <td>${statusBadge(rt.status)}<div class="muted">${esc(rt.status_message||'')}</div></td>
+      <td class="muted">${rule.dns.enabled ? esc(rt.dns_status||rule.dns.full_domain) : '未启用'}</td>
+      <td>${rt.switch_count||0}</td>
+      <td style="white-space:nowrap">
+        ${rule.enabled
+          ? `<button class="btn btn-warn btn-sm" onclick="ruleAction('${rule.id}','switch')">切节点</button>
+             <button class="btn btn-sec btn-sm" onclick="ruleAction('${rule.id}','stop')">停止</button>`
+          : `<button class="btn btn-ok btn-sm" onclick="ruleAction('${rule.id}','start')">启动</button>`}
+        ${certBtn}
+        <button class="btn btn-sec btn-sm" onclick="showRuleLogs('${rule.id}')">日志</button>
+        <button class="btn btn-sec btn-sm" onclick="openRuleModal('${rule.id}')">编辑</button>
+        <button class="btn btn-err btn-sm" onclick="delRule('${rule.id}')">删除</button>
+      </td>
+    </tr>`;
+  }).join('');
+}
+async function renewRuleCert(id){
+  toast('正在通过阿里云 DNS-01 申请/续签 Let\'s Encrypt 证书，约需 20-40 秒，请勿重复点击...');
+  try{
+    const info = await api(`/api/rules/${id}/cert/renew?force=true`, {method:'POST'});
+    toast(`SSL 证书签发成功！有效期剩余 ${info.days_remaining} 天`);
+    loadRules();
+    loadHealth();
+  }catch(e){ toast(e.message, true); loadRules(); }
+}
+async function ruleAction(id, act){
+  try{ await api(`/api/rules/${id}/${act}`,{method:'POST'}); toast('指令已发送'); setTimeout(loadRules,400); }catch(e){ toast(e.message,true); }
+}
+async function delRule(id){
+  if(!confirm('确认删除此规则并清理对应远端隧道？')) return;
+  try{ await api(`/api/rules/${id}?delete_remote=true`,{method:'DELETE'}); toast('已删除'); loadRules(); }catch(e){ toast(e.message,true); }
+}
+function showRuleLogs(id){
+  const item = allRules.find(x=>x.rule.id===id);
+  const logs = item?.runtime?.recent_logs || [];
+  document.getElementById('detailTitle').childNodes[0].nodeValue = `规则日志: ${item?.rule?.name||id} `;
+  document.getElementById('detailBody').innerHTML = `<div class="logbox">${esc(logs.join('\n')||'暂无 frpc 日志')}</div>`;
+  document.getElementById('detailModal').classList.add('open');
+}
+
+let lastSyncedBandDomain = '';
+const RULE_PRESETS = {
+  https_auto: {
+    name: 'web_https', port_type: 'https', protocol: 'tcp',
+    local_ip: '127.0.0.1', local_port: 8080, remote_port: '',
+    region: 'overseas_only', enabled: true, exWhite: true,
+    enc: false, comp: false, forceHttps: false, forceTls: false,
+    defense: false, ipv6: false, quic: false, delFirst: false,
+    autoCert: true, dnsEn: true, dnsType: 'auto', srvEn: false, srvPrefix: '_service._tcp',
+    focus: 'rBandDomain',
+    hint: '已套用【HTTPS 建站 + 自动免费证书】：只需填写「绑定域名」和「本地 HTTP 端口」（已默认开启自动证书与阿里云 DNS，并优先免备案海外/香港可建站节点；若域名已备案可改「仅国内」）。'
+  },
+  http_web: {
+    name: 'web_http', port_type: 'http', protocol: 'tcp',
+    local_ip: '127.0.0.1', local_port: 8080, remote_port: '',
+    region: 'overseas_only', enabled: true, exWhite: true,
+    enc: false, comp: false, forceHttps: false, forceTls: false,
+    defense: false, ipv6: false, quic: false, delFirst: false,
+    autoCert: false, dnsEn: true, dnsType: 'auto', srvEn: false, srvPrefix: '_service._tcp',
+    focus: 'rBandDomain',
+    hint: '已套用【HTTP 普通建站】：只需填写「绑定域名」和「本地端口」（已默认开启阿里云 DNS 与优先免备案海外/香港可建站节点；若域名已备案可改「仅国内」）。'
+  },
+  tcp_port: {
+    name: 'tcp_svc', port_type: 'tcp', protocol: 'tcp',
+    local_ip: '127.0.0.1', local_port: 8080, remote_port: '',
+    region: 'china_only', enabled: true, exWhite: true,
+    enc: false, comp: false, forceHttps: false, forceTls: false,
+    defense: false, ipv6: false, quic: false, delFirst: false,
+    autoCert: false, dnsEn: false, dnsType: 'auto', srvEn: false, srvPrefix: '_service._tcp',
+    focus: 'rLocalPort',
+    hint: '已套用【单纯 TCP 端口穿透】：只需确认「本地端口」，外网端口留空由系统自动分配，默认优选国内低延迟节点（无需域名）。'
+  },
+  ssh: {
+    name: 'ssh', port_type: 'tcp', protocol: 'tcp',
+    local_ip: '127.0.0.1', local_port: 22, remote_port: '',
+    region: 'china_only', enabled: true, exWhite: true,
+    enc: false, comp: false, forceHttps: false, forceTls: false,
+    defense: false, ipv6: false, quic: false, delFirst: false,
+    autoCert: false, dnsEn: true, dnsType: 'auto', srvEn: false, srvPrefix: '_service._tcp',
+    focus: 'rDnsFull',
+    hint: '已套用【Linux SSH (22 端口)】：SSH 自身已加密，不重复开隧道加密；如需用域名直连可填下方「完整解析域名」，不用域名可取消阿里云 DNS 勾选。'
+  },
+  rdp: {
+    name: 'rdp', port_type: 'tcp', protocol: 'tcp',
+    local_ip: '127.0.0.1', local_port: 3389, remote_port: '',
+    region: 'china_only', enabled: true, exWhite: true,
+    enc: false, comp: false, forceHttps: false, forceTls: false,
+    defense: false, ipv6: false, quic: false, delFirst: false,
+    autoCert: false, dnsEn: true, dnsType: 'auto', srvEn: false, srvPrefix: '_service._tcp',
+    focus: 'rDnsFull',
+    hint: '已套用【远程桌面 RDP (3389 端口)】：优选国内低延迟节点；如需域名固定地址连接请填写「完整解析域名」，不用域名可取消阿里云 DNS。'
+  },
+  mc_game: {
+    name: 'mc', port_type: 'tcp', protocol: 'tcp',
+    local_ip: '127.0.0.1', local_port: 25565, remote_port: '',
+    region: 'china_only', enabled: true, exWhite: true,
+    enc: false, comp: false, forceHttps: false, forceTls: false,
+    defense: false, ipv6: false, quic: false, delFirst: false,
+    autoCert: false, dnsEn: true, dnsType: 'auto', srvEn: true, srvPrefix: '_minecraft._tcp',
+    focus: 'rDnsFull',
+    hint: '已套用【游戏联机 (MC + SRV)】：已开启阿里云 DNS 与 _minecraft._tcp SRV 记录，玩家无需输入外网端口号即可直接用域名连接！'
+  },
+  udp_port: {
+    name: 'udp_svc', port_type: 'udp', protocol: 'tcp',
+    local_ip: '127.0.0.1', local_port: 51820, remote_port: '',
+    region: 'china_only', enabled: true, exWhite: true,
+    enc: false, comp: false, forceHttps: false, forceTls: false,
+    defense: false, ipv6: false, quic: false, delFirst: false,
+    autoCert: false, dnsEn: false, dnsType: 'auto', srvEn: false, srvPrefix: '_service._tcp',
+    focus: 'rLocalPort',
+    hint: '已套用【单纯 UDP 端口穿透】：系统会自动筛除禁 UDP 节点并优选允许 UDP 的低延迟节点，请确认「本地端口」。'
+  }
+};
+function syncBandDomainToDns(){
+  const bd = document.getElementById('rBandDomain').value.trim();
+  const dnsEn = document.getElementById('rDnsEn').checked;
+  const dnsEl = document.getElementById('rDnsFull');
+  const cur = dnsEl.value.trim();
+  if(dnsEn && (cur === '' || cur === lastSyncedBandDomain)){
+    dnsEl.value = bd;
+    lastSyncedBandDomain = bd;
+  }
+}
+function applyRulePreset(key){
+  const p = RULE_PRESETS[key];
+  if(!p) return;
+  document.querySelectorAll('.tpl-btn').forEach(b=>b.classList.toggle('active', b.dataset.preset===key));
+  document.getElementById('rName').value = p.name;
+  document.getElementById('rType').value = p.port_type;
+  document.getElementById('rProto').value = p.protocol;
+  document.getElementById('rLocalIp').value = p.local_ip;
+  document.getElementById('rLocalPort').value = p.local_port;
+  document.getElementById('rRemotePort').value = p.remote_port;
+  document.getElementById('rSelMode').value = 'auto';
+  document.getElementById('rPinNode').value = '';
+  document.getElementById('rRegion').value = p.region;
+  document.getElementById('rEnabled').checked = p.enabled;
+  document.getElementById('rEnc').checked = p.enc;
+  document.getElementById('rComp').checked = p.comp;
+  document.getElementById('rForceHttps').checked = p.forceHttps;
+  document.getElementById('rForceTls').checked = p.forceTls;
+  document.getElementById('rDefense').checked = p.defense;
+  document.getElementById('rIpv6').checked = p.ipv6;
+  document.getElementById('rQuic').checked = p.quic;
+  document.getElementById('rExWhite').checked = p.exWhite;
+  document.getElementById('rDelFirst').checked = p.delFirst;
+  document.getElementById('rAutoCert').checked = p.autoCert;
+  document.getElementById('rDnsEn').checked = p.dnsEn;
+  document.getElementById('rDnsType').value = p.dnsType;
+  document.getElementById('rSrvEn').checked = p.srvEn;
+  document.getElementById('rSrvPrefix').value = p.srvPrefix;
+  if(['http','https'].includes(p.port_type)){
+    syncBandDomainToDns();
+  }
+  toggleRuleTypeFields();
+  togglePinNode();
+  const hint = document.getElementById('rTplHint');
+  hint.textContent = p.hint;
+  hint.style.display = 'block';
+  const focusEl = p.focus ? document.getElementById(p.focus) : null;
+  if(focusEl) setTimeout(()=>focusEl.focus(), 30);
+}
+
+function toggleRuleTypeFields(){
+  const t = document.getElementById('rType').value;
+  const web = ['http','https'].includes(t);
+  document.getElementById('rRemotePortBox').style.display = web?'none':'block';
+  document.getElementById('rBandDomainBox').style.display = web?'block':'none';
+  document.getElementById('rAutoCertBox').style.display = (t==='https')?'block':'none';
+}
+function togglePinNode(){
+  document.getElementById('rPinBox').style.display = document.getElementById('rSelMode').value==='pinned'?'block':'none';
+}
+function openRuleModal(id){
+  const item = id ? allRules.find(x=>x.rule.id===id)?.rule : null;
+  document.querySelectorAll('.tpl-btn').forEach(b=>b.classList.remove('active'));
+  const hint = document.getElementById('rTplHint');
+  hint.textContent = '';
+  hint.style.display = 'none';
+  lastSyncedBandDomain = item?.band_domain || '';
+  document.getElementById('rId').value = item?item.id:'';
+  document.getElementById('rName').value = item?item.name:'svc';
+  document.getElementById('rType').value = item?item.port_type:'tcp';
+  document.getElementById('rProto').value = item?item.protocol:'tcp';
+  document.getElementById('rLocalIp').value = item?item.local_ip:'127.0.0.1';
+  document.getElementById('rLocalPort').value = item?item.local_port:8080;
+  document.getElementById('rRemotePort').value = item?.preferred_remote_port||'';
+  document.getElementById('rBandDomain').value = item?.band_domain||'';
+  document.getElementById('rSelMode').value = item?.selection?.mode==='pinned'?'pinned':'auto';
+  document.getElementById('rPinNode').value = item?.selection?.node||'';
+  document.getElementById('rRegion').value = item?.selection?.region||'any';
+  document.getElementById('rEnabled').checked = item?item.enabled:true;
+  document.getElementById('rEnc').checked = item?item.encryption:false;
+  document.getElementById('rComp').checked = item?item.compression:false;
+  document.getElementById('rForceHttps').checked = item?item.force_https:false;
+  document.getElementById('rForceTls').checked = item?item.force_tls:false;
+  document.getElementById('rDefense').checked = item?item.selection.require_defense:false;
+  document.getElementById('rIpv6').checked = item?item.selection.require_ipv6:false;
+  document.getElementById('rQuic').checked = item?item.selection.require_quic:false;
+  document.getElementById('rExWhite').checked = item?item.selection.exclude_toowhite:true;
+  document.getElementById('rDelFirst').checked = item?item.failover.delete_old_before_create:false;
+  document.getElementById('rExNodes').value = (item?.selection?.exclude_nodes||[]).join(',');
+  document.getElementById('rExtra').value = item?.extra_params||'';
+  document.getElementById('rAutoCert').checked = item?.tls?.auto_cert || false;
+  document.getElementById('rHostRewrite').value = item?.tls?.host_header_rewrite || '';
+  document.getElementById('rDnsEn').checked = item?item.dns.enabled:false;
+  document.getElementById('rDnsFull').value = item?.dns?.full_domain||'';
+  document.getElementById('rDnsRoot').value = item?.dns?.root_domain||'';
+  document.getElementById('rDnsType').value = item?.dns?.record_type||'auto';
+  document.getElementById('rDnsTtl').value = item?.dns?.ttl||'';
+  document.getElementById('rSrvEn').checked = item?item.dns.srv_enabled:false;
+  document.getElementById('rSrvPrefix').value = item?.dns?.srv_prefix||'_minecraft._tcp';
+  toggleRuleTypeFields(); togglePinNode();
+  document.getElementById('ruleModal').classList.add('open');
+}
+async function saveRule(){
+  const id = document.getElementById('rId').value;
+  const rp = document.getElementById('rRemotePort').value.trim();
+  const ttl = document.getElementById('rDnsTtl').value.trim();
+  const root = document.getElementById('rDnsRoot').value.trim();
+  const bd = document.getElementById('rBandDomain').value.trim();
+  const selMode = document.getElementById('rSelMode').value === 'pinned'
+    ? {mode:'pinned', node: document.getElementById('rPinNode').value.trim()}
+    : {mode:'auto'};
+  const payload = {
+    id: id||'new',
+    name: document.getElementById('rName').value.trim()||'svc',
+    enabled: document.getElementById('rEnabled').checked,
+    port_type: document.getElementById('rType').value,
+    local_ip: document.getElementById('rLocalIp').value.trim()||'127.0.0.1',
+    local_port: Number(document.getElementById('rLocalPort').value),
+    preferred_remote_port: rp?Number(rp):null,
+    band_domain: bd||null,
+    protocol: document.getElementById('rProto').value,
+    encryption: document.getElementById('rEnc').checked,
+    compression: document.getElementById('rComp').checked,
+    force_https: document.getElementById('rForceHttps').checked,
+    force_tls: document.getElementById('rForceTls').checked,
+    extra_params: document.getElementById('rExtra').value,
+    selection:{
+      ...selMode,
+      region: document.getElementById('rRegion').value,
+      require_defense: document.getElementById('rDefense').checked,
+      require_ipv6: document.getElementById('rIpv6').checked,
+      require_quic: document.getElementById('rQuic').checked,
+      exclude_toowhite: document.getElementById('rExWhite').checked,
+      exclude_nodes: document.getElementById('rExNodes').value.split(',').map(s=>s.trim()).filter(Boolean),
+    },
+    dns:{
+      enabled: document.getElementById('rDnsEn').checked,
+      full_domain: document.getElementById('rDnsFull').value.trim(),
+      root_domain: root||null,
+      record_type: document.getElementById('rDnsType').value,
+      ttl: ttl?Number(ttl):null,
+      srv_enabled: document.getElementById('rSrvEn').checked,
+      srv_prefix: document.getElementById('rSrvPrefix').value.trim()||'_service._tcp',
+    },
+    tls:{
+      auto_cert: document.getElementById('rType').value === 'https' && document.getElementById('rAutoCert').checked,
+      host_header_rewrite: document.getElementById('rHostRewrite').value.trim() || null,
+    },
+    failover:{
+      delete_old_before_create: document.getElementById('rDelFirst').checked,
+    }
+  };
+  try{
+    if(id) await api(`/api/rules/${id}`,{method:'PUT',body:JSON.stringify(payload)});
+    else await api('/api/rules',{method:'POST',body:JSON.stringify(payload)});
+    closeModal('ruleModal'); toast('规则已保存'); loadRules();
+  }catch(e){ toast(e.message,true); }
+}
+
+async function loadTunnels(){
+  try{
+    const list = await api('/api/tunnels');
+    document.getElementById('tunnelsBody').innerHTML = list.map(t=>`<tr>
+      <td>${t.id}</td><td><b>${esc(t.name)}</b></td><td>${esc(t.node)}</td>
+      <td>${esc(t.type)}</td><td>${esc(t.localip)}:${t.nport}</td>
+      <td>${esc(t.ip||'')}:${esc(t.dorp)}</td>
+      <td><span class="badge ${t.state==='true'?'b-ok':''}">${esc(t.state)}</span></td>
+      <td>${fmtBytes(t.today_traffic_in)} / ${fmtBytes(t.today_traffic_out)}</td>
+      <td>
+        <button class="btn btn-warn btn-sm" onclick="offlineTun('${esc(t.name)}')">下线</button>
+        <button class="btn btn-err btn-sm" onclick="delTun(${t.id})">删除</button>
+      </td>
+    </tr>`).join('');
+  }catch(e){ toast(e.message,true); }
+}
+function openTunnelModal(){ document.getElementById('tunnelModal').classList.add('open'); }
+async function submitManualTunnel(){
+  const pt = document.getElementById('tType').value;
+  const req = {
+    tunnelname: document.getElementById('tName').value.trim(),
+    node: document.getElementById('tNode').value.trim(),
+    porttype: pt,
+    localip: document.getElementById('tLocalIp').value.trim()||'127.0.0.1',
+    localport: Number(document.getElementById('tLocalPort').value),
+    encryption:false, compression:false, extraparams:''
+  };
+  if(['http','https'].includes(pt)) req.banddomain = document.getElementById('tDomain').value.trim();
+  else req.remoteport = Number(document.getElementById('tRemotePort').value);
+  try{ await api('/api/tunnels',{method:'POST',body:JSON.stringify(req)}); closeModal('tunnelModal'); toast('隧道已创建'); loadTunnels(); }catch(e){ toast(e.message,true); }
+}
+async function delTun(id){ try{ await api('/api/tunnels/'+id,{method:'DELETE'}); toast('已删除'); loadTunnels(); }catch(e){ toast(e.message,true); } }
+async function offlineTun(name){ try{ await api('/api/tunnels/'+encodeURIComponent(name)+'/offline',{method:'POST'}); toast('已下线'); loadTunnels(); }catch(e){ toast(e.message,true); } }
+
+async function loadDnsDomains(){
+  try{
+    const list = await api('/api/dns/domains');
+    const sel = document.getElementById('dnsDomainSelect');
+    sel.innerHTML = list.map(d=>`<option value="${esc(d.DomainName)}">${esc(d.DomainName)} (${d.RecordCount})</option>`).join('');
+    if(list.length) loadDnsRecords();
+  }catch(e){ document.getElementById('dnsBody').innerHTML = `<tr><td colspan="6" class="muted">${esc(e.message)}</td></tr>`; }
+}
+async function loadDnsRecords(){
+  const dom = document.getElementById('dnsDomainSelect').value;
+  if(!dom) return;
+  try{
+    const list = await api('/api/dns/records?domain='+encodeURIComponent(dom));
+    document.getElementById('dnsBody').innerHTML = list.map(r=>`<tr>
+      <td><b>${esc(r.RR)}</b></td><td><span class="badge">${esc(r.Type)}</span></td>
+      <td>${esc(r.Value)}</td><td>${r.TTL}</td><td>${esc(r.Status)}</td>
+      <td><button class="btn btn-err btn-sm" onclick="delDnsRec('${esc(r.RecordId)}')">删除</button></td>
+    </tr>`).join('');
+  }catch(e){ toast(e.message,true); }
+}
+function openDnsRecordModal(){ document.getElementById('dnsModal').classList.add('open'); }
+async function submitDnsRecord(){
+  const dom = document.getElementById('dnsDomainSelect').value;
+  try{
+    await api('/api/dns/records',{method:'POST',body:JSON.stringify({
+      domain: dom, rr: document.getElementById('dRr').value.trim(),
+      record_type: document.getElementById('dType').value,
+      value: document.getElementById('dVal').value.trim(),
+      ttl: Number(document.getElementById('dTtl').value)
+    })});
+    closeModal('dnsModal'); toast('记录已添加'); loadDnsRecords();
+  }catch(e){ toast(e.message,true); }
+}
+async function delDnsRec(id){ try{ await api('/api/dns/records/'+id,{method:'DELETE'}); toast('已删除'); loadDnsRecords(); }catch(e){ toast(e.message,true); } }
+
+async function loadCerts(){
+  try{
+    const list = await api('/api/certs');
+    document.getElementById('certsBody').innerHTML = list.map(c=>{
+      const exp = new Date(c.not_after_unix * 1000).toLocaleString();
+      const cls = c.days_remaining > 15 ? 'b-ok' : 'b-warn';
+      return `<tr>
+        <td><b>${esc((c.domains||[]).join(', '))}</b></td>
+        <td><span class="badge ${c.is_staging?'b-warn':'b-ok'}">${c.is_staging?'Staging':'Production'}</span></td>
+        <td class="muted">${esc(c.issuer)}</td>
+        <td>${esc(exp)}</td>
+        <td><span class="badge ${cls}">${c.days_remaining} 天</span></td>
+        <td class="muted" style="font-size:11px">${esc(c.crt_path)}</td>
+      </tr>`;
+    }).join('') || '<tr><td colspan="6" class="muted">暂无已签发的 SSL 证书</td></tr>';
+  }catch(e){ document.getElementById('certsBody').innerHTML = `<tr><td colspan="6" class="muted">${esc(e.message)}</td></tr>`; }
+}
+
+async function loadLogs(){
+  try{
+    const logs = await api('/api/logs?limit=150');
+    document.getElementById('daemonLogBox').textContent = logs.map(l=>`[${l.timestamp}] [${l.level}] [${l.category}] ${l.message}`).join('\n') || '暂无日志';
+  }catch(e){}
+}
+
+function initLoad(){ loadHealth(); loadConfig(); loadUserInfo(); checkDeviceAuthStatus(); }
+initLoad();
+setInterval(()=>{
+  if(document.getElementById('tab-rules').classList.contains('active')) loadRules();
+  if(document.getElementById('tab-dnslogs').classList.contains('active')) loadLogs();
+}, 2000);
+</script>
+</body>
+</html>

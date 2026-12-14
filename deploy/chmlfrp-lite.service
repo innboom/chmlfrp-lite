@@ -1,0 +1,18 @@
+[Unit]
+Description=ChmlFrp Lite Ultra-Low-Memory Daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/chmlfrp-lite
+ExecStart=/opt/chmlfrp-lite/chmlfrp-lite --config /opt/chmlfrp-lite/data/config.json --listen 0.0.0.0:9090
+Restart=always
+RestartSec=3
+MemoryMax=96M
+Environment=RUST_LOG=info
+Environment=GOGC=20
+Environment=GOMEMLIMIT=12MiB
+
+[Install]
+WantedBy=multi-user.target
