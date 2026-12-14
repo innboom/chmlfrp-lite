@@ -433,8 +433,13 @@ async function api(path, opts={}){
   const tok = localStorage.getItem(authKey);
   if(tok) headers['X-Auth-Token'] = tok;
   const r = await fetch(path, Object.assign({}, opts, {headers}));
-  const j = await r.json().catch(()=>({ok:false,error:'HTTP '+r.status}));
-  if(!r.ok || !j.ok) throw new Error(j.error || ('HTTP '+r.status));
+  const txt = await r.text();
+  let j = null;
+  try{ j = JSON.parse(txt); }catch(_e){}
+  if(!r.ok || !j || !j.ok){
+    const errMsg = (j && j.error) ? j.error : (txt ? `HTTP ${r.status}: ${txt.slice(0,220)}` : `HTTP ${r.status}`);
+    throw new Error(errMsg);
+  }
   return j.data;
 }
 function switchTab(id){
@@ -1090,8 +1095,8 @@ function openRuleModal(id){
   document.getElementById('rLocalPort').value = item?item.local_port:8080;
   document.getElementById('rRemotePort').value = item?.preferred_remote_port||'';
   document.getElementById('rBandDomain').value = item?.band_domain||'';
-  document.getElementById('rSelMode').value = item?.selection?.mode==='pinned'?'pinned':'auto';
-  document.getElementById('rPinNode').value = item?.selection?.node||'';
+  document.getElementById('rSelMode').value = item?.selection?.mode?.mode==='pinned'?'pinned':'auto';
+  document.getElementById('rPinNode').value = item?.selection?.mode?.node||'';
   document.getElementById('rRegion').value = item?.selection?.region||'any';
   document.getElementById('rEnabled').checked = item?item.enabled:true;
   document.getElementById('rEnc').checked = item?item.encryption:false;
@@ -1142,7 +1147,7 @@ async function saveRule(){
     force_tls: document.getElementById('rForceTls').checked,
     extra_params: document.getElementById('rExtra').value,
     selection:{
-      ...selMode,
+      mode: selMode,
       region: document.getElementById('rRegion').value,
       require_defense: document.getElementById('rDefense').checked,
       require_ipv6: document.getElementById('rIpv6').checked,

@@ -533,4 +533,29 @@ mod tests {
         assert!(!rule.tls.auto_cert);
         assert!(rule.tls.host_header_rewrite.is_none());
     }
+
+    #[test]
+    fn deserialize_frontend_rule_payload_auto_and_pinned() {
+        let auto_payload = r#"{
+            "id":"new","name":"ssh","enabled":true,"port_type":"tcp",
+            "local_ip":"127.0.0.1","local_port":22,"preferred_remote_port":22222,
+            "band_domain":null,"protocol":"tcp","encryption":false,"compression":false,
+            "force_https":false,"force_tls":false,"extra_params":"",
+            "selection":{"mode":{"mode":"auto"},"region":"china_only","require_defense":false,"require_ipv6":false,"require_quic":false,"exclude_toowhite":true,"exclude_nodes":[]},
+            "dns":{"enabled":true,"full_domain":"ssh.example.com","root_domain":null,"record_type":"auto","ttl":null,"srv_enabled":false,"srv_prefix":"_service._tcp"},
+            "tls":{"auto_cert":false,"host_header_rewrite":null},
+            "failover":{"delete_old_before_create":false}
+        }"#;
+        let r1: ManagedRule = serde_json::from_str(auto_payload).unwrap();
+        assert_eq!(r1.selection.mode, SelectionMode::Auto);
+        assert_eq!(r1.preferred_remote_port, Some(22222));
+
+        let pinned_payload = r#"{
+            "id":"new","name":"pin","enabled":true,"port_type":"tcp",
+            "local_ip":"127.0.0.1","local_port":80,"preferred_remote_port":null,
+            "selection":{"mode":{"mode":"pinned","node":"英国伦敦"},"region":"any"}
+        }"#;
+        let r2: ManagedRule = serde_json::from_str(pinned_payload).unwrap();
+        assert_eq!(r2.selection.mode, SelectionMode::Pinned("英国伦敦".into()));
+    }
 }
