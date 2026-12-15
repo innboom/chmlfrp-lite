@@ -24,6 +24,7 @@ use std::time::Instant;
 use tokio::sync::RwLock;
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
+const FAVICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="8" fill="#f6821f"/><path d="M16 6.5V12M16 20V25.5" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".55"/><circle cx="8.5" cy="16" r="2.3" fill="#fff"/><path d="M11 16H24M19.5 11.5L24 16L19.5 20.5" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 static DEVICE_SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Serialize)]
@@ -89,12 +90,24 @@ pub fn build_router(state: AppState) -> Router {
 
     Router::new()
         .route("/", get(serve_index))
+        .route("/favicon.svg", get(serve_favicon))
+        .route("/favicon.ico", get(serve_favicon))
         .nest("/api", api_routes)
         .with_state(state)
 }
 
 async fn serve_index() -> Html<&'static str> {
     Html(INDEX_HTML)
+}
+
+async fn serve_favicon() -> impl IntoResponse {
+    (
+        [
+            ("content-type", "image/svg+xml; charset=utf-8"),
+            ("cache-control", "public, max-age=86400"),
+        ],
+        FAVICON_SVG,
+    )
 }
 
 async fn auth_middleware(
