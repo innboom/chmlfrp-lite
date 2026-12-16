@@ -6,7 +6,7 @@
 
 ## 这是什么 / 用来干嘛的？
 
-如果你有一台位于家庭宽带、公司内网或无公网 IP 环境下运行的机器（如 **Debian / Ubuntu 无桌面服务器、软路由、树莓派、NAS 或 Windows 主机**），想把本地端口稳定映射到公网访问（例如 **个人网站 HTTP/HTTPS、Linux SSH 22、Windows RDP 3389、Docker/NAS 面板、Minecraft 等游戏联机**），但觉得官方桌面客户端偏重、或希望无人值守全自动运维，就可以使用 **ChmlFrp Lite**。
+如果你有一台位于家庭宽带、公司内网或无公网 IP 环境下运行的机器（如 **Debian / Ubuntu 无桌面服务器、Mac、软路由、树莓派、NAS 或 Windows 主机**），想把本地端口稳定映射到公网访问（例如 **个人网站 HTTP/HTTPS、Linux SSH 22、Windows RDP 3389、Docker/NAS 面板、Minecraft 等游戏联机**），但觉得官方桌面客户端偏重、或希望无人值守全自动运维，就可以使用 **ChmlFrp Lite**。
 
 它不仅帮你管理 `frpc` 隧道进程，还内置了自动化运维闭环：
 
@@ -29,11 +29,11 @@
 | **ChmlFrp 官方控制台** | 注册登录、实名认证、获取节点与下载官方 `frpc` 核心 | https://panel.chmlfrp.cn/ |
 | **ChmlFrp 官方使用文档** | 客户端配置说明与常见问题 | https://docs.chmlfrp.net/ |
 | **ChmlFrp 开放 API 文档** | 节点、隧道、用户信息及 OAuth2 等公开接口说明 | https://s.apifox.cn/24b31bd1-e48b-44ab-a486-81cf5f964422 |
-| **本项目 GitHub Releases** | 下载已编译的 Linux (`amd64`/`arm64`) 与 Windows 二进制 | https://github.com/innboom/chmlfrp-lite/releases |
+| **本项目 GitHub Releases** | 下载已编译的 Linux (`amd64`/`arm64`)、macOS (`arm64`/`amd64`) 与 Windows 二进制 | https://github.com/innboom/chmlfrp-lite/releases |
 
 ---
 
-## 核心特性（截至 `v0.1.5`）
+## 核心特性（截至 `v0.1.6`）
 
 1. **极低内存单二进制**：守护进程采用 Rust 异步单二进制（2 个工作线程 + 静态页面直接内嵌，不开网页前端零内存占用），常规运行仅约 **7–10 MB RSS**；启动 `frpc` 子进程时自动注入 `GOGC=20`、`GOMEMLIMIT=12MiB` 与 `poolCount=2`。
 2. **网页一键 OAuth2 设备码授权**：通过轻爪账户中心 OAuth2 设备授权流一键登录并自动刷新令牌、同步 `frpc usertoken`，免去手动复制配置文件。
@@ -87,13 +87,49 @@ systemctl restart chmlfrp-lite       # 重启服务
 journalctl -u chmlfrp-lite -f        # 查看实时运行日志
 ```
 
-### 方法二：Windows 直接运行
+### 方法二：macOS 一键安装 / 直接运行（Apple Silicon & Intel）
+
+**方式 A：一键安装并配置 LaunchAgent 开机后台守护（无需 Rust）**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/innboom/chmlfrp-lite/main/scripts/install-macos.sh -o install-macos.sh
+bash install-macos.sh innboom/chmlfrp-lite
+```
+
+如国内拉取 GitHub 较慢，可加下载加速前缀：`bash install-macos.sh innboom/chmlfrp-lite https://gh-proxy.com/`。  
+默认安装目录为 `~/Library/Application Support/chmlfrp-lite`，随后将 ChmlFrp 官方 macOS 版 `frpc` 放入该目录：
+
+```bash
+chmod +x "$HOME/Library/Application Support/chmlfrp-lite/frpc"
+xattr -d com.apple.quarantine "$HOME/Library/Application Support/chmlfrp-lite/frpc" 2>/dev/null || true
+```
+
+浏览器打开：`http://127.0.0.1:9090`
+
+常用 `launchctl` 管理命令：
+
+```bash
+launchctl kickstart -k "gui/$(id -u)/com.chmlfrp.lite"   # 重启服务
+launchctl bootout "gui/$(id -u)/com.chmlfrp.lite"        # 停止并卸载开机自启
+```
+
+**方式 B：手动下载单文件直接运行**
+
+1. 从 [Releases 页面](https://github.com/innboom/chmlfrp-lite/releases) 下载 `chmlfrp-lite-darwin-arm64`（M 系列芯片）或 `chmlfrp-lite-darwin-amd64`（Intel 芯片）。
+2. 从 [ChmlFrp 官方控制台](https://panel.chmlfrp.cn/) 下载对应架构的 macOS 版 `frpc`，放到同一目录，并解除 Gatekeeper 隔离与添加执行权限：
+   ```bash
+   chmod +x chmlfrp-lite-darwin-* frpc
+   xattr -d com.apple.quarantine chmlfrp-lite-darwin-* frpc 2>/dev/null || true
+   ./chmlfrp-lite-darwin-*
+   ```
+
+### 方法三：Windows 直接运行
 
 1. 从 [Releases 页面](https://github.com/innboom/chmlfrp-lite/releases) 下载 `chmlfrp-lite-windows-amd64.exe`。
 2. 从 [ChmlFrp 官方控制台](https://panel.chmlfrp.cn/) 下载 Windows 版 `frpc.exe`，放到同一目录（或在面板「系统配置 → `frpc` 路径」指定其路径）。
 3. 双击或命令行运行 `chmlfrp-lite-windows-amd64.exe`，浏览器打开 `http://127.0.0.1:9090`。
 
-### 方法三：Linux 源码编译部署
+### 方法四：Linux / macOS 源码编译部署
 
 ```bash
 # 1. 安装 Rust 工具链（如尚未安装）

@@ -437,6 +437,8 @@ pub fn expected_asset_name() -> Result<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => Ok("chmlfrp-lite-linux-amd64"),
         ("linux", "aarch64") => Ok("chmlfrp-lite-linux-arm64"),
+        ("macos", "aarch64") => Ok("chmlfrp-lite-darwin-arm64"),
+        ("macos", "x86_64") => Ok("chmlfrp-lite-darwin-amd64"),
         ("windows", "x86_64") => Ok("chmlfrp-lite-windows-amd64.exe"),
         (os, arch) => Err(anyhow!("unsupported self-update platform: {}/{}", os, arch)),
     }
@@ -535,6 +537,22 @@ pub fn compute_sha256_hex(bytes: &[u8]) -> String {
     hex
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn is_macho_magic(bytes: &[u8]) -> bool {
+    if bytes.len() < 4 {
+        return false;
+    }
+    matches!(
+        &bytes[..4],
+        [0xcf, 0xfa, 0xed, 0xfe]
+            | [0xfe, 0xed, 0xfa, 0xcf]
+            | [0xce, 0xfa, 0xed, 0xfe]
+            | [0xfe, 0xed, 0xfa, 0xce]
+            | [0xca, 0xfe, 0xba, 0xbe]
+            | [0xbe, 0xba, 0xfe, 0xca]
+    )
+}
+
 pub fn validate_binary_magic(bytes: &[u8]) -> Result<()> {
     if bytes.len() < MIN_BINARY_BYTES {
         return Err(anyhow!(
@@ -543,10 +561,16 @@ pub fn validate_binary_magic(bytes: &[u8]) -> Result<()> {
             MIN_BINARY_BYTES
         ));
     }
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     {
         if !bytes.starts_with(b"\x7fELF") {
             return Err(anyhow!("downloaded file is not a valid Linux ELF binary"));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if !is_macho_magic(bytes) {
+            return Err(anyhow!("downloaded file is not a valid macOS Mach-O binary"));
         }
     }
     #[cfg(windows)]
@@ -618,6 +642,8 @@ mod tests {
         if cfg!(windows) {
             buf[0] = b'M';
             buf[1] = b'Z';
+        } else if cfg!(target_os = "macos") {
+            buf[..4].copy_from_slice(&[0xcf, 0xfa, 0xed, 0xfe]);
         } else {
             buf[..4].copy_from_slice(b"\x7fELF");
         }
@@ -625,5 +651,13 @@ mod tests {
 
         buf[0] = b'X';
         assert!(validate_binary_magic(&buf).is_err());
+    }
+
+    #[test]
+    fn macho_magic_detection() {
+        assert!(is_macho_magic(&[0xcf, 0xfa, 0xed, 0xfe, 0x00]));
+        assert!(is_macho_magic(&[0xca, 0xfe, 0xba, 0xbe]));
+        assert!(!is_macho_magic(b"\x7fELF"));
+        assert!(!is_macho_magic(&[0xcf, 0xfa]));
     }
 }

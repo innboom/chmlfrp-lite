@@ -1253,5 +1253,20 @@ fn read_process_rss_kb() -> Option<u64> {
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        let pid = std::process::id().to_string();
+        if let Ok(out) = std::process::Command::new("ps")
+            .args(["-o", "rss=", "-p", &pid])
+            .output()
+        {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout);
+                if let Ok(kb) = s.trim().parse::<u64>() {
+                    return Some(kb);
+                }
+            }
+        }
+    }
     None
 }

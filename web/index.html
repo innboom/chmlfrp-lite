@@ -804,7 +804,7 @@ async function loadHealth(){
     const h = await api('/api/health');
     hasApiAuth = !!h.has_api_auth;
     document.getElementById('btnLockAuth').style.display = h.has_web_password ? 'inline-flex' : 'none';
-    document.getElementById('hdrRss').textContent = h.rss_kb ? `RSS: ${(h.rss_kb/1024).toFixed(1)} MB` : 'RSS: Windows';
+    document.getElementById('hdrRss').textContent = h.rss_kb ? `RSS: ${(h.rss_kb/1024).toFixed(1)} MB` : 'RSS: --';
     const fr = h.frpc;
     const hf = document.getElementById('hdrFrpc');
     hf.textContent = fr.found ? `frpc: ${fr.version||'已就绪'}` : 'frpc: 未找到';
@@ -813,7 +813,7 @@ async function loadHealth(){
     document.getElementById('healthBox').innerHTML = `
       <div class="stat-kv"><span>程序版本</span><b>v${esc(h.version||'--')}</b></div>
       <div class="stat-kv"><span>运行时间</span><b>${fmtUptime(h.uptime_secs)}</b></div>
-      <div class="stat-kv"><span>内存占用 (RSS)</span><b>${h.rss_kb ? (h.rss_kb/1024).toFixed(2)+' MB' : '仅 Linux 统计'}</b></div>
+      <div class="stat-kv"><span>内存占用 (RSS)</span><b>${h.rss_kb ? (h.rss_kb/1024).toFixed(2)+' MB' : '仅 Linux/macOS 统计'}</b></div>
       <div class="stat-kv"><span>frpc 路径</span><b>${esc(fr.resolved_path)} (${fr.found ? '正常' : '缺失'})</b></div>
       <div class="stat-kv"><span>ChmlFrp 授权</span><b>${h.has_api_auth ? `<span class="txt-ok">已授权</span> · ${h.has_chmlfrp_token ? 'token 正常' : '<span class="txt-warn">缺 token</span>'}` : '<span class="txt-err">未授权</span>'}</b></div>
       <div class="stat-kv"><span>阿里云凭据</span><b>${h.has_aliyun_key ? '已配置' : '未配置'}</b></div>
