@@ -335,6 +335,28 @@ impl Default for UpdateConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+pub struct WebhookConfig {
+    pub enabled: bool,
+    pub url: String,
+    pub notify_node_switch: bool,
+    pub notify_offline: bool,
+    pub notify_online: bool,
+}
+
+impl Default for WebhookConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            url: String::new(),
+            notify_node_switch: true,
+            notify_offline: true,
+            notify_online: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppConfig {
     pub listen_addr: String,
     pub web_password: Option<String>,
@@ -349,6 +371,7 @@ pub struct AppConfig {
     pub acme: AcmeConfig,
     pub monitor: MonitorConfig,
     pub update: UpdateConfig,
+    pub webhook: WebhookConfig,
     pub rules: Vec<ManagedRule>,
 }
 
@@ -368,6 +391,7 @@ impl Default for AppConfig {
             acme: AcmeConfig::default(),
             monitor: MonitorConfig::default(),
             update: UpdateConfig::default(),
+            webhook: WebhookConfig::default(),
             rules: Vec::new(),
         }
     }
@@ -400,6 +424,46 @@ pub fn mask_secret(s: &str) -> String {
     let head: String = chars[..4].iter().collect();
     let tail: String = chars[chars.len() - 4..].iter().collect();
     format!("{}****{}", head, tail)
+}
+
+/// Mask secret query parameters (`key`, `access_token`, `token`, `secret`) or trailing hook token
+/// inside a webhook URL while keeping the scheme, host, and path recognizable in the Web UI.
+pub fn mask_webhook_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if let Some((base, query)) = trimmed.split_once('?') {
+        let mut masked_any = false;
+        let parts: Vec<String> = query
+            .split('&')
+            .map(|pair| {
+                if let Some((k, v)) = pair.split_once('=') {
+                    let kl = k.to_ascii_lowercase();
+                    if matches!(kl.as_str(), "key" | "access_token" | "token" | "secret")
+                        && !v.is_empty()
+                    {
+                        masked_any = true;
+                        return format!("{}={}", k, mask_secret(v));
+                    }
+                }
+                pair.to_string()
+            })
+            .collect();
+        if masked_any {
+            return format!("{}?{}", base, parts.join("&"));
+        }
+    }
+    if let Some((scheme_rest, host_and_path)) = trimmed.split_once("://") {
+        if let Some(slash_idx) = host_and_path.rfind('/') {
+            let prefix = &host_and_path[..=slash_idx];
+            let last_seg = &host_and_path[slash_idx + 1..];
+            if !last_seg.is_empty() && last_seg.chars().count() > 8 {
+                return format!("{}://{}{}", scheme_rest, prefix, mask_secret(last_seg));
+            }
+        }
+    }
+    mask_secret(trimmed)
 }
 
 #[derive(Clone)]
@@ -522,6 +586,11 @@ mod tests {
         assert_eq!(cfg.acme.renew_before_days, 30);
         assert_eq!(cfg.update.check_interval_hours, 6);
         assert!(!cfg.update.auto_update);
+        assert!(!cfg.webhook.enabled);
+        assert!(cfg.webhook.url.is_empty());
+        assert!(cfg.webhook.notify_node_switch);
+        assert!(cfg.webhook.notify_offline);
+        assert!(cfg.webhook.notify_online);
         assert!(!cfg.has_api_auth());
     }
 

@@ -615,6 +615,18 @@ tbody tr:hover td{background:var(--row-hover)}
       </div>
     </div>
     <div class="cfg-sec">
+      <h4>Webhook 消息通知（企业微信 / 钉钉 / 飞书 / 通用）</h4>
+      <div class="row">
+        <div style="flex:2;min-width:260px"><label>Webhook 地址（含 **** 表示保持原密钥不变）</label><input id="cfgWhUrl" autocomplete="off" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."></div>
+      </div>
+      <div class="row">
+        <label class="chk"><input type="checkbox" id="cfgWhEnabled"> 启用 Webhook 通知</label>
+        <label class="chk"><input type="checkbox" id="cfgWhSwitch"> 节点自动更换通知</label>
+        <label class="chk"><input type="checkbox" id="cfgWhOffline"> 节点/隧道下线通知</label>
+        <label class="chk"><input type="checkbox" id="cfgWhOnline"> 节点/隧道上线通知</label>
+      </div>
+    </div>
+    <div class="cfg-sec">
       <h4>健康监控与切换策略</h4>
       <div class="row">
         <div><label>健康检测间隔 (ms)</label><input id="cfgCheckMs" type="number"></div>
@@ -628,6 +640,7 @@ tbody tr:hover td{background:var(--row-hover)}
     </div>
     <div class="modal-ft">
       <button class="btn btn-sec" onclick="testAliyun()">测试阿里云凭据</button>
+      <button class="btn btn-sec" onclick="testWebhook()">测试 Webhook</button>
       <button class="btn btn-sec" onclick="closeModal('configModal')">取消</button>
       <button class="btn" onclick="saveConfig()">保存配置</button>
     </div>
@@ -802,10 +815,10 @@ async function loadHealth(){
       <div class="stat-kv"><span>运行时间</span><b>${fmtUptime(h.uptime_secs)}</b></div>
       <div class="stat-kv"><span>内存占用 (RSS)</span><b>${h.rss_kb ? (h.rss_kb/1024).toFixed(2)+' MB' : '仅 Linux 统计'}</b></div>
       <div class="stat-kv"><span>frpc 路径</span><b>${esc(fr.resolved_path)} (${fr.found ? '正常' : '缺失'})</b></div>
-      <div class="stat-kv"><span>OAuth2 授权态</span><b>${h.has_api_auth ? '<span class="txt-ok">已授权</span>' : '<span class="txt-err">未授权</span>'}</b></div>
-      <div class="stat-kv"><span>frpc usertoken</span><b>${h.has_chmlfrp_token ? '已获取' : '未获取'}</b></div>
+      <div class="stat-kv"><span>ChmlFrp 授权</span><b>${h.has_api_auth ? `<span class="txt-ok">已授权</span> · ${h.has_chmlfrp_token ? 'token 正常' : '<span class="txt-warn">缺 token</span>'}` : '<span class="txt-err">未授权</span>'}</b></div>
       <div class="stat-kv"><span>阿里云凭据</span><b>${h.has_aliyun_key ? '已配置' : '未配置'}</b></div>
       <div class="stat-kv"><span>本地 SSL 证书</span><b>${h.cert_count ?? 0} 张</b></div>
+      <div class="stat-kv"><span>Webhook 通知</span><b>${h.has_webhook ? '<span class="txt-ok">已启用</span>' : '未启用'}</b></div>
     `;
     return true;
   }catch(e){
@@ -836,6 +849,11 @@ async function loadConfig(){
     document.getElementById('cfgUpdHours').value = c.update?.check_interval_hours ?? 6;
     document.getElementById('cfgUpdAuto').checked = !!c.update?.auto_update;
     document.getElementById('cfgUpdPre').checked = !!c.update?.include_prerelease;
+    document.getElementById('cfgWhEnabled').checked = !!c.webhook?.enabled;
+    document.getElementById('cfgWhUrl').value = c.webhook?.url_masked || '';
+    document.getElementById('cfgWhSwitch').checked = c.webhook?.notify_node_switch ?? true;
+    document.getElementById('cfgWhOffline').checked = c.webhook?.notify_offline ?? true;
+    document.getElementById('cfgWhOnline').checked = c.webhook?.notify_online ?? true;
     document.getElementById('cfgCheckMs').value = c.monitor.check_interval_ms;
     document.getElementById('cfgFailThreshold').value = c.monitor.default_fail_threshold;
     document.getElementById('cfgCooldown').value = c.monitor.default_cooldown_secs;
@@ -942,6 +960,13 @@ async function saveConfig(){
         check_interval_hours: Number(document.getElementById('cfgUpdHours').value) || 6,
         auto_update: document.getElementById('cfgUpdAuto').checked,
         include_prerelease: document.getElementById('cfgUpdPre').checked,
+      },
+      webhook:{
+        enabled: document.getElementById('cfgWhEnabled').checked,
+        url: document.getElementById('cfgWhUrl').value.trim(),
+        notify_node_switch: document.getElementById('cfgWhSwitch').checked,
+        notify_offline: document.getElementById('cfgWhOffline').checked,
+        notify_online: document.getElementById('cfgWhOnline').checked,
       },
       monitor:{
         check_interval_ms: Number(document.getElementById('cfgCheckMs').value),
@@ -1068,6 +1093,13 @@ async function testAliyun(){
   try{
     const d = await api('/api/dns/domains');
     toast(`阿里云凭据有效，共 ${d.length} 个域名`);
+  }catch(e){ toast(e.message,true); }
+}
+async function testWebhook(){
+  try{
+    const url = document.getElementById('cfgWhUrl').value.trim();
+    const res = await api('/api/webhook/test',{method:'POST',body:JSON.stringify({url})});
+    toast(res.message || 'Webhook 测试消息发送成功');
   }catch(e){ toast(e.message,true); }
 }
 

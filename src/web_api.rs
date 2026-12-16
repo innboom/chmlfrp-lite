@@ -2,12 +2,13 @@ use crate::acme::CertManager;
 use crate::aliyun_dns::AliyunDnsClient;
 use crate::chmlfrp::{ensure_api_auth, ChmlFrpClient, CreateTunnelRequest, UpdateTunnelRequest};
 use crate::config::{
-    generate_short_id, mask_secret, AcmeConfig, AliyunConfig, ConfigFormat, ConfigStore,
-    ManagedRule, MonitorConfig, PortType,
+    generate_short_id, mask_secret, mask_webhook_url, AcmeConfig, AliyunConfig, ConfigFormat,
+    ConfigStore, ManagedRule, MonitorConfig, PortType,
 };
 use crate::frpc::detect_frpc;
 use crate::logging::LogBuffer;
 use crate::node_monitor::NodeMonitor;
+use crate::notifier::WebhookNotifier;
 use crate::supervisor::{resolve_rule_domains, Supervisor};
 use crate::updater::{SelfUpdater, APP_VERSION};
 use axum::body::Body;
@@ -45,6 +46,7 @@ pub struct AppState {
     pub supervisor: Arc<Supervisor>,
     pub certs: Arc<CertManager>,
     pub updater: Arc<SelfUpdater>,
+    pub notifier: Arc<WebhookNotifier>,
     pub logs: LogBuffer,
     pub started_at: Instant,
     pub device_auth: Arc<RwLock<Option<DeviceAuthSession>>>,
@@ -72,6 +74,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/update/status", get(get_update_status))
         .route("/update/check", post(post_update_check))
         .route("/update/apply", post(post_update_apply))
+        .route("/webhook/test", post(post_webhook_test))
         .route("/tunnels", get(get_tunnels).post(create_remote_tunnel))
         .route("/tunnels/config", get(get_remote_tunnel_config))
         .route(
@@ -179,6 +182,7 @@ async fn get_health(State(state): State<AppState>) -> ApiResult {
         "has_chmlfrp_token": !cfg.chmlfrp_token.trim().is_empty(),
         "oauth_expires_in_secs": oauth_expires_in_secs,
         "has_aliyun_key": !cfg.aliyun.access_key_id.trim().is_empty() && !cfg.aliyun.access_key_secret.trim().is_empty(),
+        "has_webhook": cfg.webhook.enabled && !cfg.webhook.url.trim().is_empty(),
         "has_web_password": cfg.web_password.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false),
         "cert_count": cert_count,
         "update": update,
@@ -202,7 +206,17 @@ struct ConfigView {
     aliyun_default_ttl: u32,
     acme: AcmeConfig,
     update: UpdateConfigView,
+    webhook: WebhookConfigView,
     monitor: MonitorConfig,
+}
+
+#[derive(Serialize)]
+struct WebhookConfigView {
+    enabled: bool,
+    url_masked: String,
+    notify_node_switch: bool,
+    notify_offline: bool,
+    notify_online: bool,
 }
 
 #[derive(Serialize)]
@@ -242,6 +256,13 @@ async fn get_config(State(state): State<AppState>) -> ApiResult {
             include_prerelease: cfg.update.include_prerelease,
             mirror_prefix: cfg.update.mirror_prefix,
         },
+        webhook: WebhookConfigView {
+            enabled: cfg.webhook.enabled,
+            url_masked: mask_webhook_url(&cfg.webhook.url),
+            notify_node_switch: cfg.webhook.notify_node_switch,
+            notify_offline: cfg.webhook.notify_offline,
+            notify_online: cfg.webhook.notify_online,
+        },
         monitor: cfg.monitor,
     })
 }
@@ -259,7 +280,17 @@ struct UpdateConfigInput {
     aliyun: Option<AliyunPatch>,
     acme: Option<AcmeConfig>,
     update: Option<UpdatePatch>,
+    webhook: Option<WebhookPatch>,
     monitor: Option<MonitorConfig>,
+}
+
+#[derive(Deserialize)]
+struct WebhookPatch {
+    enabled: Option<bool>,
+    url: Option<String>,
+    notify_node_switch: Option<bool>,
+    notify_offline: Option<bool>,
+    notify_online: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -374,6 +405,33 @@ async fn put_config(
                     cfg.update.mirror_prefix = mp.trim().to_string();
                 }
             }
+            if let Some(w) = input.webhook {
+                if let Some(en) = w.enabled {
+                    cfg.webhook.enabled = en;
+                }
+                if let Some(url) = w.url {
+                    let t = url.trim();
+                    if t.is_empty() {
+                        cfg.webhook.url.clear();
+                    } else if !t.contains("****") {
+                        if !(t.starts_with("http://") || t.starts_with("https://")) {
+                            return Err(anyhow::anyhow!(
+                                "Webhook 地址必须以 http:// 或 https:// 开头"
+                            ));
+                        }
+                        cfg.webhook.url = t.to_string();
+                    }
+                }
+                if let Some(v) = w.notify_node_switch {
+                    cfg.webhook.notify_node_switch = v;
+                }
+                if let Some(v) = w.notify_offline {
+                    cfg.webhook.notify_offline = v;
+                }
+                if let Some(v) = w.notify_online {
+                    cfg.webhook.notify_online = v;
+                }
+            }
             if let Some(m) = input.monitor {
                 cfg.monitor = MonitorConfig {
                     check_interval_ms: m.check_interval_ms.clamp(500, 30_000),
@@ -413,6 +471,22 @@ async fn put_config(
 
     state.logs.info("config", "Configuration updated");
     get_config(State(state)).await
+}
+
+#[derive(Deserialize, Default)]
+struct WebhookTestRequest {
+    url: Option<String>,
+}
+
+async fn post_webhook_test(
+    State(state): State<AppState>,
+    body: Option<Json<WebhookTestRequest>>,
+) -> ApiResult {
+    let url = body.and_then(|Json(req)| req.url);
+    match state.notifier.send_test(url.as_deref()).await {
+        Ok(msg) => ok_json(serde_json::json!({ "message": msg })),
+        Err(e) => Err(err_json(StatusCode::BAD_REQUEST, e)),
+    }
 }
 
 async fn post_device_start(State(state): State<AppState>) -> ApiResult {

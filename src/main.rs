@@ -5,6 +5,7 @@ mod config;
 mod frpc;
 mod logging;
 mod node_monitor;
+mod notifier;
 mod supervisor;
 mod updater;
 mod web_api;
@@ -15,6 +16,7 @@ use chmlfrp::{ensure_api_auth, ChmlFrpClient};
 use config::ConfigStore;
 use logging::LogBuffer;
 use node_monitor::NodeMonitor;
+use notifier::WebhookNotifier;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -75,11 +77,13 @@ async fn async_main() -> Result<()> {
         logs.clone(),
     ));
     let updater = Arc::new(SelfUpdater::new(logs.clone(), restart_notify.clone()));
+    let notifier = Arc::new(WebhookNotifier::new(config_store.clone(), logs.clone()));
     let supervisor = Arc::new(Supervisor::new(
         config_store.clone(),
         monitor.clone(),
         certs.clone(),
         logs.clone(),
+        notifier.clone(),
     ));
     supervisor.init_from_config().await;
 
@@ -178,6 +182,7 @@ async fn async_main() -> Result<()> {
         supervisor: supervisor.clone(),
         certs,
         updater,
+        notifier,
         logs: logs.clone(),
         started_at: Instant::now(),
         device_auth: Arc::new(tokio::sync::RwLock::new(None)),

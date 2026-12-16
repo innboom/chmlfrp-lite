@@ -7,6 +7,7 @@ use crate::config::{AppConfig, ConfigStore, ManagedRule, PortType};
 use crate::frpc::{format_host_port, FrpcConfigSpec, FrpcHealth, FrpcProcess, Https2HttpPluginSpec};
 use crate::logging::LogBuffer;
 use crate::node_monitor::{select_best_nodes, NodeMonitor};
+use crate::notifier::{NotifyEvent, WebhookNotifier};
 use anyhow::{anyhow, Result};
 use chrono::Local;
 use rand::Rng;
@@ -71,6 +72,7 @@ struct RuleRuntime {
     last_logs: Vec<String>,
     process: Option<FrpcProcess>,
     busy: bool,
+    notified_offline: bool,
 }
 
 impl RuleRuntime {
@@ -100,6 +102,7 @@ impl RuleRuntime {
             last_logs: Vec::new(),
             process: None,
             busy: false,
+            notified_offline: false,
         }
     }
 
@@ -199,6 +202,7 @@ pub struct Supervisor {
     monitor: Arc<NodeMonitor>,
     certs: Arc<CertManager>,
     logs: LogBuffer,
+    notifier: Arc<WebhookNotifier>,
     runtimes: Arc<RwLock<HashMap<String, RuleRuntime>>>,
     op_lock: Arc<Mutex<()>>,
 }
@@ -209,12 +213,14 @@ impl Supervisor {
         monitor: Arc<NodeMonitor>,
         certs: Arc<CertManager>,
         logs: LogBuffer,
+        notifier: Arc<WebhookNotifier>,
     ) -> Self {
         Self {
             config,
             monitor,
             certs,
             logs,
+            notifier,
             runtimes: Arc::new(RwLock::new(HashMap::new())),
             op_lock: Arc::new(Mutex::new(())),
         }
@@ -356,7 +362,7 @@ impl Supervisor {
                         .fail_threshold
                         .unwrap_or(cfg.monitor.default_fail_threshold);
 
-                    let trigger_switch = {
+                    let (trigger_switch, pending_notify) = {
                         let mut map = self.runtimes.write().await;
                         let Some(rt) = map.get_mut(&rule.id) else {
                             continue;
@@ -368,7 +374,27 @@ impl Supervisor {
                                     rt.status = RuleStatus::Running;
                                     rt.status_message = "Running".to_string();
                                 }
-                                false
+                                let ev = if rt.notified_offline {
+                                    rt.notified_offline = false;
+                                    Some(NotifyEvent::NodeOnline {
+                                        rule_name: rule.name.clone(),
+                                        port_type: rule.port_type.as_str().to_string(),
+                                        local_target: format_host_port(&rule.local_ip, rule.local_port),
+                                        node: rt
+                                            .active_node
+                                            .clone()
+                                            .unwrap_or_else(|| "未知节点".to_string()),
+                                        public_addr: rt
+                                            .active_public_addr
+                                            .clone()
+                                            .unwrap_or_else(|| "--".to_string()),
+                                        dns_status: rt.dns_status.clone(),
+                                        recovered: true,
+                                    })
+                                } else {
+                                    None
+                                };
+                                (false, ev)
                             }
                             HealthDecision::WaitLocalService => {
                                 rt.status = RuleStatus::LocalServiceDown;
@@ -376,14 +402,29 @@ impl Supervisor {
                                     "Local service {}:{} unreachable (node switch paused)",
                                     rule.local_ip, rule.local_port
                                 );
-                                false
+                                let ev = if !rt.notified_offline {
+                                    rt.notified_offline = true;
+                                    Some(NotifyEvent::NodeOffline {
+                                        rule_name: rule.name.clone(),
+                                        port_type: rule.port_type.as_str().to_string(),
+                                        node: rt.active_node.clone(),
+                                        public_addr: rt.active_public_addr.clone(),
+                                        reason: format!(
+                                            "本地服务 {}:{} 不可达（已暂停切换节点）",
+                                            rule.local_ip, rule.local_port
+                                        ),
+                                    })
+                                } else {
+                                    None
+                                };
+                                (false, ev)
                             }
                             HealthDecision::IncrementFailure(n) => {
                                 rt.consecutive_failures = n;
                                 rt.status = RuleStatus::Degraded;
                                 rt.status_message =
                                     format!("Unhealthy ({}/{}): {}", n, threshold, fail_reason);
-                                false
+                                (false, None)
                             }
                             HealthDecision::TriggerFailover => {
                                 rt.consecutive_failures = threshold;
@@ -393,10 +434,26 @@ impl Supervisor {
                                     "Failover triggered after {}s: {}",
                                     threshold, fail_reason
                                 );
-                                true
+                                let ev = if !rt.notified_offline {
+                                    rt.notified_offline = true;
+                                    Some(NotifyEvent::NodeOffline {
+                                        rule_name: rule.name.clone(),
+                                        port_type: rule.port_type.as_str().to_string(),
+                                        node: rt.active_node.clone(),
+                                        public_addr: rt.active_public_addr.clone(),
+                                        reason: fail_reason.clone(),
+                                    })
+                                } else {
+                                    None
+                                };
+                                (true, ev)
                             }
                         }
                     };
+
+                    if let Some(ev) = pending_notify {
+                        self.notifier.notify(ev);
+                    }
 
                     if trigger_switch {
                         let sup = self.clone();
@@ -446,7 +503,29 @@ impl Supervisor {
                                     rule.name, existing.id, existing.node
                                 ),
                             );
-                            self.clear_busy(&rule.id).await;
+                            let (pub_addr, dns_st) = {
+                                let mut map = self.runtimes.write().await;
+                                if let Some(rt) = map.get_mut(&rule.id) {
+                                    rt.busy = false;
+                                    (
+                                        rt.active_public_addr
+                                            .clone()
+                                            .unwrap_or_else(|| existing.dorp.clone()),
+                                        rt.dns_status.clone(),
+                                    )
+                                } else {
+                                    (existing.dorp.clone(), None)
+                                }
+                            };
+                            self.notifier.notify(NotifyEvent::NodeOnline {
+                                rule_name: rule.name.clone(),
+                                port_type: rule.port_type.as_str().to_string(),
+                                local_target: format_host_port(&rule.local_ip, rule.local_port),
+                                node: existing.node.clone(),
+                                public_addr: pub_addr,
+                                dns_status: dns_st,
+                                recovered: true,
+                            });
                             return Ok(());
                         }
                     }
@@ -499,7 +578,8 @@ impl Supervisor {
     }
 
     pub async fn stop_rule(&self, rule_id: &str, delete_remote: bool) -> Result<()> {
-        self.config
+        let updated_cfg = self
+            .config
             .update(|cfg| {
                 if let Some(r) = cfg.rules.iter_mut().find(|r| r.id == rule_id) {
                     r.enabled = false;
@@ -508,9 +588,35 @@ impl Supervisor {
             })
             .await?;
 
-        let (mut proc, old_tid, old_tname) = {
+        let (mut proc, old_tid, old_tname, offline_ev) = {
             let mut map = self.runtimes.write().await;
             if let Some(rt) = map.get_mut(rule_id) {
+                let was_running = matches!(
+                    rt.status,
+                    RuleStatus::Running
+                        | RuleStatus::Degraded
+                        | RuleStatus::LocalServiceDown
+                        | RuleStatus::Starting
+                        | RuleStatus::Switching
+                );
+                let ev = if was_running && !rt.notified_offline {
+                    rt.notified_offline = true;
+                    let (rname, ptype) = updated_cfg
+                        .rules
+                        .iter()
+                        .find(|r| r.id == rule_id)
+                        .map(|r| (r.name.clone(), r.port_type.as_str().to_string()))
+                        .unwrap_or_else(|| (rule_id.to_string(), "tcp".to_string()));
+                    Some(NotifyEvent::NodeOffline {
+                        rule_name: rname,
+                        port_type: ptype,
+                        node: rt.active_node.clone(),
+                        public_addr: rt.active_public_addr.clone(),
+                        reason: "用户手动停止规则".to_string(),
+                    })
+                } else {
+                    None
+                };
                 rt.status = RuleStatus::Stopped;
                 rt.status_message = "Stopped by user".to_string();
                 rt.consecutive_failures = 0;
@@ -519,11 +625,16 @@ impl Supervisor {
                     rt.process.take(),
                     rt.active_tunnel_id,
                     rt.active_tunnel_name.clone(),
+                    ev,
                 )
             } else {
-                (None, None, None)
+                (None, None, None, None)
             }
         };
+
+        if let Some(ev) = offline_ev {
+            self.notifier.notify(ev);
+        }
 
         if let Some(ref mut p) = proc {
             p.stop().await;
@@ -733,7 +844,7 @@ impl Supervisor {
             .await;
 
         // Cooldown previous node on failover/manual switch
-        let (old_tunnel_id, old_tunnel_name, blacklisted) = {
+        let (old_tunnel_id, old_tunnel_name, old_node_name, blacklisted) = {
             let mut map = self.runtimes.write().await;
             let rt = map
                 .entry(rule.id.clone())
@@ -749,6 +860,7 @@ impl Supervisor {
             (
                 rt.active_tunnel_id,
                 rt.active_tunnel_name.clone(),
+                rt.active_node.clone(),
                 rt.active_blacklisted(),
             )
         };
@@ -1027,11 +1139,13 @@ impl Supervisor {
                     })
                     .await;
 
-                {
+                let (was_offline, dns_for_notify, switch_count_for_notify) = {
                     let mut map = self.runtimes.write().await;
                     let rt = map
                         .entry(rule.id.clone())
                         .or_insert_with(|| RuleRuntime::from_rule(rule));
+                    let was_off = rt.notified_offline;
+                    rt.notified_offline = false;
                     rt.process = Some(new_proc);
                     rt.active_tunnel_id = Some(tunnel.id);
                     rt.active_tunnel_name = Some(tunnel.name.clone());
@@ -1050,7 +1164,8 @@ impl Supervisor {
                     rt.status_message = format!("Running on {} ({})", candidate.name, public_addr);
                     rt.retry_after = None;
                     rt.busy = false;
-                }
+                    (was_off, rt.dns_status.clone(), rt.switch_count)
+                };
 
                 self.logs.info(
                     "supervisor",
@@ -1059,6 +1174,35 @@ impl Supervisor {
                         rule.name, reason, candidate.name, tunnel.id, public_addr
                     ),
                 );
+                let local_target = format_host_port(&rule.local_ip, rule.local_port);
+                if reason != "initial-start" {
+                    let human_reason = match reason {
+                        "auto-failover" => "自动故障切换".to_string(),
+                        "manual-switch" => "手动切换节点".to_string(),
+                        other => other.to_string(),
+                    };
+                    self.notifier.notify(NotifyEvent::NodeSwitched {
+                        rule_name: rule.name.clone(),
+                        port_type: rule.port_type.as_str().to_string(),
+                        local_target,
+                        old_node: old_node_name,
+                        new_node: candidate.name.clone(),
+                        public_addr,
+                        reason: human_reason,
+                        dns_status: dns_for_notify,
+                        switch_count: switch_count_for_notify,
+                    });
+                } else {
+                    self.notifier.notify(NotifyEvent::NodeOnline {
+                        rule_name: rule.name.clone(),
+                        port_type: rule.port_type.as_str().to_string(),
+                        local_target,
+                        node: candidate.name.clone(),
+                        public_addr,
+                        dns_status: dns_for_notify,
+                        recovered: was_offline,
+                    });
+                }
                 return;
             }
         }
@@ -1116,6 +1260,7 @@ impl Supervisor {
         rt.dns_status = dns_msg;
         rt.status = RuleStatus::Running;
         rt.status_message = format!("Running on {} ({})", node_info.name, public_addr);
+        rt.notified_offline = false;
         Ok(())
     }
 
@@ -1246,13 +1391,6 @@ impl Supervisor {
         };
         if let Some(mut p) = old {
             p.stop().await;
-        }
-    }
-
-    async fn clear_busy(&self, rule_id: &str) {
-        let mut map = self.runtimes.write().await;
-        if let Some(rt) = map.get_mut(rule_id) {
-            rt.busy = false;
         }
     }
 
@@ -1407,12 +1545,38 @@ impl Supervisor {
     async fn set_error(&self, rule_id: &str, msg: impl Into<String>) {
         let m = msg.into();
         self.logs.error("supervisor", format!("Rule '{}': {}", rule_id, m));
-        let mut map = self.runtimes.write().await;
-        if let Some(rt) = map.get_mut(rule_id) {
-            rt.status = RuleStatus::Error;
-            rt.status_message = m;
-            rt.retry_after = Some(Instant::now() + Duration::from_secs(15));
-            rt.busy = false;
+        let notify_info = {
+            let mut map = self.runtimes.write().await;
+            if let Some(rt) = map.get_mut(rule_id) {
+                rt.status = RuleStatus::Error;
+                rt.status_message = m.clone();
+                rt.retry_after = Some(Instant::now() + Duration::from_secs(15));
+                rt.busy = false;
+                if !rt.notified_offline {
+                    rt.notified_offline = true;
+                    Some((rt.active_node.clone(), rt.active_public_addr.clone()))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        if let Some((node, public_addr)) = notify_info {
+            let cfg = self.config.get().await;
+            let (rule_name, port_type) = cfg
+                .rules
+                .iter()
+                .find(|r| r.id == rule_id)
+                .map(|r| (r.name.clone(), r.port_type.as_str().to_string()))
+                .unwrap_or_else(|| (rule_id.to_string(), "tcp".to_string()));
+            self.notifier.notify(NotifyEvent::NodeOffline {
+                rule_name,
+                port_type,
+                node,
+                public_addr,
+                reason: m,
+            });
         }
     }
 }
