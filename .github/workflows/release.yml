@@ -138,7 +138,7 @@ jobs:
           path: dist/chmlfrp-lite-*
 
   release:
-    needs: [build-linux, build-windows, build-macos]
+    needs: [build-linux, build-windows]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
     runs-on: ubuntu-latest
     steps:
@@ -163,3 +163,27 @@ jobs:
             release_files/chmlfrp-lite-*
             release_files/SHA256SUMS.txt
           generate_release_notes: true
+
+  release-macos:
+    needs: [release, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Collect binaries and refresh SHA256SUMS.txt
+        run: |
+          mkdir -p release_files
+          find artifacts -type f -name 'chmlfrp-lite-*' -exec cp {} release_files/ \;
+          (cd release_files && sha256sum chmlfrp-lite-* > SHA256SUMS.txt)
+          ls -lh release_files/
+
+      - name: Update GitHub Release with macOS binaries
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: |
+            release_files/chmlfrp-lite-*
+            release_files/SHA256SUMS.txt
