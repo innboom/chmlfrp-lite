@@ -1,18 +1,25 @@
 use crate::config::PortType;
 use crate::frpc::{FrpcConfigSpec, FrpcHealth, Https2HttpPluginSpec};
 use crate::yamux::{YamuxSession, YamuxStream};
+use aes::cipher::{generic_array::GenericArray, BlockEncrypt, KeyInit};
+use aes::Aes128;
 use anyhow::{anyhow, Context, Result};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use chrono::Utc;
 use md5::{Digest, Md5};
+use rand::RngCore;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::{ClientConfig, RootCertStore, ServerConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
+use std::io;
 use std::net::SocketAddr;
+use std::num::NonZeroU32;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context as TaskContext, Poll};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
@@ -137,6 +144,172 @@ pub fn compute_privilege_key(token: &str, timestamp: i64) -> String {
         out.push_str(&format!("{:02x}", b));
     }
     out
+}
+
+/// Derives the 16-byte AES-128 control key matching `fatedier/golib/crypto`:
+/// `PBKDF2-HMAC-SHA1(password = token, salt = "frp", iterations = 64, key_len = 16)`.
+pub fn derive_frp_key(token: &str) -> [u8; 16] {
+    let mut key = [0u8; 16];
+    ring::pbkdf2::derive(
+        ring::pbkdf2::PBKDF2_HMAC_SHA1,
+        NonZeroU32::new(64).unwrap(),
+        b"frp",
+        token.as_bytes(),
+        &mut key,
+    );
+    key
+}
+
+/// Full-block AES-128-CFB stream cipher matching Go `crypto/cipher.NewCFBEncrypter`/`NewCFBDecrypter`.
+pub struct Aes128Cfb {
+    cipher: Aes128,
+    next: [u8; 16],
+    out: [u8; 16],
+    out_used: usize,
+}
+
+impl Aes128Cfb {
+    pub fn new(key: &[u8; 16], iv: &[u8; 16]) -> Self {
+        Self {
+            cipher: Aes128::new_from_slice(key).expect("16-byte AES-128 key"),
+            next: *iv,
+            out: [0u8; 16],
+            out_used: 16,
+        }
+    }
+
+    fn refill(&mut self) {
+        let mut blk = GenericArray::clone_from_slice(&self.next);
+        self.cipher.encrypt_block(&mut blk);
+        self.out.copy_from_slice(&blk);
+        self.out_used = 0;
+    }
+
+    pub fn encrypt(&mut self, data: &mut [u8]) {
+        for b in data.iter_mut() {
+            if self.out_used == 16 {
+                self.refill();
+            }
+            let c = *b ^ self.out[self.out_used];
+            self.next[self.out_used] = c;
+            self.out_used += 1;
+            *b = c;
+        }
+    }
+
+    pub fn decrypt(&mut self, data: &mut [u8]) {
+        for b in data.iter_mut() {
+            if self.out_used == 16 {
+                self.refill();
+            }
+            let c = *b;
+            let p = c ^ self.out[self.out_used];
+            self.next[self.out_used] = c;
+            self.out_used += 1;
+            *b = p;
+        }
+    }
+}
+
+struct FrpCryptoReader<R> {
+    inner: R,
+    key: [u8; 16],
+    iv_buf: [u8; 16],
+    iv_read: usize,
+    cipher: Option<Aes128Cfb>,
+}
+
+impl<R> FrpCryptoReader<R> {
+    fn new(inner: R, key: [u8; 16]) -> Self {
+        Self {
+            inner,
+            key,
+            iv_buf: [0u8; 16],
+            iv_read: 0,
+            cipher: None,
+        }
+    }
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for FrpCryptoReader<R> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        while self.cipher.is_none() {
+            let need = 16 - self.iv_read;
+            let mut tmp = [0u8; 16];
+            let mut tmp_buf = tokio::io::ReadBuf::new(&mut tmp[..need]);
+            match Pin::new(&mut self.inner).poll_read(cx, &mut tmp_buf) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                Poll::Ready(Ok(())) => {
+                    let filled = tmp_buf.filled();
+                    if filled.is_empty() {
+                        return Poll::Ready(Ok(()));
+                    }
+                    let start = self.iv_read;
+                    self.iv_buf[start..start + filled.len()].copy_from_slice(filled);
+                    self.iv_read += filled.len();
+                    if self.iv_read == 16 {
+                        self.cipher = Some(Aes128Cfb::new(&self.key, &self.iv_buf));
+                    }
+                }
+            }
+        }
+        let before = buf.filled().len();
+        match Pin::new(&mut self.inner).poll_read(cx, buf) {
+            Poll::Ready(Ok(())) => {
+                let filled = &mut buf.filled_mut()[before..];
+                if !filled.is_empty() {
+                    if let Some(ref mut c) = self.cipher {
+                        c.decrypt(filled);
+                    }
+                }
+                Poll::Ready(Ok(()))
+            }
+            other => other,
+        }
+    }
+}
+
+struct FrpCryptoWriter<W> {
+    inner: W,
+    iv_pending: Option<[u8; 16]>,
+    cipher: Aes128Cfb,
+}
+
+impl<W: AsyncWrite + Unpin> FrpCryptoWriter<W> {
+    fn new(inner: W, key: [u8; 16]) -> Self {
+        let mut iv = [0u8; 16];
+        rand::thread_rng().fill_bytes(&mut iv);
+        Self {
+            inner,
+            iv_pending: Some(iv),
+            cipher: Aes128Cfb::new(&key, &iv),
+        }
+    }
+
+    async fn write_msg<T: Serialize>(&mut self, msg_type: u8, msg: &T) -> Result<()> {
+        let json = serde_json::to_vec(msg)?;
+        let mut frame = Vec::with_capacity(9 + json.len());
+        frame.push(msg_type);
+        frame.extend_from_slice(&(json.len() as i64).to_be_bytes());
+        frame.extend_from_slice(&json);
+        self.cipher.encrypt(&mut frame);
+
+        if let Some(iv) = self.iv_pending.take() {
+            let mut combined = Vec::with_capacity(16 + frame.len());
+            combined.extend_from_slice(&iv);
+            combined.extend_from_slice(&frame);
+            self.inner.write_all(&combined).await?;
+        } else {
+            self.inner.write_all(&frame).await?;
+        }
+        self.inner.flush().await?;
+        Ok(())
+    }
 }
 
 pub async fn write_frp_msg<W: AsyncWrite + Unpin, T: Serialize>(
@@ -371,6 +544,12 @@ async fn run_native_session(
         ),
     );
 
+    // Standard frp v0.51.x wraps the control stream in AES-128-CFB (golib/crypto) immediately after LoginResp
+    let ctl_key = derive_frp_key(&spec.node_token);
+    let (raw_ctl_r, raw_ctl_w) = tokio::io::split(ctl);
+    let mut ctl_r = FrpCryptoReader::new(raw_ctl_r, ctl_key);
+    let mut ctl_w = FrpCryptoWriter::new(raw_ctl_w, ctl_key);
+
     // Send NewProxy
     let full_proxy_name = if spec.user_token.trim().is_empty() {
         spec.tunnel_name.clone()
@@ -401,19 +580,18 @@ async fn run_native_session(
         custom_domains,
         metas: None,
     };
-    write_frp_msg(&mut ctl, TYPE_NEW_PROXY, &new_proxy).await?;
+    ctl_w.write_msg(TYPE_NEW_PROXY, &new_proxy).await?;
 
     let mut heartbeat = tokio::time::interval(Duration::from_secs(HEARTBEAT_INTERVAL_SECS));
     heartbeat.tick().await; // consume immediate first tick
 
-    let (mut ctl_r, mut ctl_w) = tokio::io::split(ctl);
     let stop_fut = stop_notify.notified();
     tokio::pin!(stop_fut);
 
     loop {
         tokio::select! {
             _ = &mut stop_fut => {
-                let _ = write_frp_msg(&mut ctl_w, TYPE_CLOSE_PROXY, &CloseProxyMsg { proxy_name: full_proxy_name.clone() }).await;
+                let _ = ctl_w.write_msg(TYPE_CLOSE_PROXY, &CloseProxyMsg { proxy_name: full_proxy_name.clone() }).await;
                 push_log(&state, "[INFO] Closed proxy cleanly");
                 break;
             }
@@ -423,7 +601,7 @@ async fn run_native_session(
                     privilege_key: compute_privilege_key(&spec.node_token, now),
                     timestamp: now,
                 };
-                if let Err(e) = write_frp_msg(&mut ctl_w, TYPE_PING, &ping).await {
+                if let Err(e) = ctl_w.write_msg(TYPE_PING, &ping).await {
                     return Err(anyhow!("control heartbeat write failed: {}", e));
                 }
             }
@@ -786,9 +964,19 @@ mod tests {
             f.extend_from_slice(&resp);
             write_data(&mut conn, 1, &f).await;
 
-            // Stream 1 NewProxy
-            let (_, _, _, data) = read_frame(&mut conn, &mut hdr).await;
-            assert_eq!(data[0], TYPE_NEW_PROXY);
+            // Stream 1 NewProxy (encrypted with AES-128-CFB + 16-byte IV prefix)
+            let ctl_key = derive_frp_key("ntok");
+            let (_, _, _, enc_np) = read_frame(&mut conn, &mut hdr).await;
+            assert!(enc_np.len() > 16);
+            let mut c2s_iv = [0u8; 16];
+            c2s_iv.copy_from_slice(&enc_np[..16]);
+            let mut c2s = Aes128Cfb::new(&ctl_key, &c2s_iv);
+            let mut dec_np = enc_np[16..].to_vec();
+            c2s.decrypt(&mut dec_np);
+            assert_eq!(dec_np[0], TYPE_NEW_PROXY);
+
+            let s2c_iv = [0x42u8; 16];
+            let mut s2c = Aes128Cfb::new(&ctl_key, &s2c_iv);
             let p_resp = serde_json::to_vec(&serde_json::json!({
                 "proxy_name": "utok.demo",
                 "remote_addr": "127.0.0.1:22222",
@@ -798,13 +986,17 @@ mod tests {
             let mut f = vec![TYPE_NEW_PROXY_RESP];
             f.extend_from_slice(&(p_resp.len() as i64).to_be_bytes());
             f.extend_from_slice(&p_resp);
-            write_data(&mut conn, 1, &f).await;
+            s2c.encrypt(&mut f);
+            let mut first = s2c_iv.to_vec();
+            first.extend_from_slice(&f);
+            write_data(&mut conn, 1, &first).await;
 
-            // Request one work conn
+            // Request one work conn (encrypted on same control stream)
             let req_w = b"{}";
             let mut f = vec![TYPE_REQ_WORK_CONN];
             f.extend_from_slice(&(req_w.len() as i64).to_be_bytes());
             f.extend_from_slice(req_w);
+            s2c.encrypt(&mut f);
             write_data(&mut conn, 1, &f).await;
 
             // Stream 3 SYN + NewWorkConn
