@@ -862,7 +862,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         assert!(ok, "client did not reach Healthy: {:?}", client.recent_logs());
-        done_notify.notify_waiters();
+        done_notify.notify_one();
         tokio::time::timeout(Duration::from_secs(5), mock_server)
             .await
             .expect("mock server timed out")
