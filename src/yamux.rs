@@ -324,6 +324,8 @@ impl AsyncRead for YamuxStream {
             self.pending_read_future = Some(Box::pin(async move {
                 loop {
                     let notified = shared.recv_notify.notified();
+                    tokio::pin!(notified);
+                    notified.as_mut().enable();
                     {
                         let mut rb = shared.recv_buf.lock().await;
                         if !rb.is_empty() {
@@ -407,6 +409,9 @@ impl AsyncWrite for YamuxStream {
             let session_closed = self.session_closed.clone();
             self.pending_write_future = Some(Box::pin(async move {
                 loop {
+                    let notified = shared.send_notify.notified();
+                    tokio::pin!(notified);
+                    notified.as_mut().enable();
                     if shared.recv_reset.load(Ordering::Acquire)
                         || session_closed.load(Ordering::Acquire)
                     {
@@ -415,7 +420,6 @@ impl AsyncWrite for YamuxStream {
                             "yamux stream reset",
                         ));
                     }
-                    let notified = shared.send_notify.notified();
                     let cur = shared.send_window.load(Ordering::Acquire);
                     if cur > 0 {
                         let send_len = (payload.len() as u32).min(cur) as usize;

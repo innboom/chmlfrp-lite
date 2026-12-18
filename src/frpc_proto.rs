@@ -863,7 +863,10 @@ mod tests {
         }
         assert!(ok, "client did not reach Healthy: {:?}", client.recent_logs());
         done_notify.notify_waiters();
-        mock_server.await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), mock_server)
+            .await
+            .expect("mock server timed out")
+            .unwrap();
         client.stop().await;
     }
 }
