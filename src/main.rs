@@ -3,12 +3,14 @@ mod aliyun_dns;
 mod chmlfrp;
 mod config;
 mod frpc;
+mod frpc_proto;
 mod logging;
 mod node_monitor;
 mod notifier;
 mod supervisor;
 mod updater;
 mod web_api;
+mod yamux;
 
 use acme::CertManager;
 use anyhow::Result;

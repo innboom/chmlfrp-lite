@@ -1,18 +1,9 @@
 use crate::config::{ConfigFormat, PortType};
-use anyhow::{anyhow, Context, Result};
-use reqwest::Client;
+use crate::frpc_proto::{NativeFrpcClient, BUILTIN_FRP_VERSION};
+use anyhow::{anyhow, Result};
 use serde::Deserialize;
-use std::collections::VecDeque;
-use std::net::TcpListener;
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::{Child, Command};
+use std::path::Path;
 use toml::{Table, Value};
-
-const MAX_RULE_LOGS: usize = 80;
 
 #[derive(Debug, Clone)]
 pub struct Https2HttpPluginSpec {
@@ -67,205 +58,35 @@ pub struct FrpcBinaryInfo {
     pub version: Option<String>,
 }
 
-#[derive(Debug, Default)]
-struct LogFlags {
-    lines: VecDeque<String>,
-    fatal_error: Option<String>,
-    proxy_started: bool,
-}
-
 pub struct FrpcProcess {
-    child: Child,
-    config_path: PathBuf,
-    admin_port: u16,
-    tunnel_name: String,
-    port_type: PortType,
-    started_at: Instant,
-    http: Client,
-    log_flags: Arc<Mutex<LogFlags>>,
+    native: NativeFrpcClient,
 }
 
 impl FrpcProcess {
     pub async fn spawn(
-        frpc_bin: &str,
-        runtime_dir: &Path,
-        rule_id: &str,
-        format: ConfigFormat,
-        gogc: u32,
-        gomemlimit: &str,
+        _frpc_bin: &str,
+        _runtime_dir: &Path,
+        _rule_id: &str,
+        _format: ConfigFormat,
+        _gogc: u32,
+        _gomemlimit: &str,
         spec: FrpcConfigSpec,
     ) -> Result<Self> {
-        let admin_port = allocate_loopback_port()?;
-        let mut spec = spec;
-        spec.admin_port = admin_port;
-
-        let (ext, content) = match format {
-            ConfigFormat::Toml => ("toml", generate_toml_config(&spec)?),
-            ConfigFormat::Ini => ("ini", generate_ini_config(&spec)),
-        };
-
-        let config_path = runtime_dir.join(format!("rule_{}.{}", rule_id, ext));
-        tokio::fs::write(&config_path, content.as_bytes())
-            .await
-            .with_context(|| format!("failed to write frpc config {}", config_path.display()))?;
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = tokio::fs::set_permissions(&config_path, std::fs::Permissions::from_mode(0o600)).await;
-        }
-
-        let resolved = resolve_frpc_path(frpc_bin);
-        let mut cmd = Command::new(&resolved);
-        cmd.arg("-c")
-            .arg(&config_path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .env("GOGC", gogc.to_string());
-        if !gomemlimit.trim().is_empty() {
-            cmd.env("GOMEMLIMIT", gomemlimit.trim());
-        }
-
-        let mut child = cmd.spawn().with_context(|| {
-            format!(
-                "failed to spawn frpc binary '{}' (configure frpc_path in settings)",
-                resolved
-            )
-        })?;
-
-        let log_flags = Arc::new(Mutex::new(LogFlags::default()));
-        if let Some(stdout) = child.stdout.take() {
-            spawn_log_reader(stdout, log_flags.clone());
-        }
-        if let Some(stderr) = child.stderr.take() {
-            spawn_log_reader(stderr, log_flags.clone());
-        }
-
-        let http = Client::builder()
-            .timeout(Duration::from_millis(350))
-            .no_proxy()
-            .build()?;
-
-        Ok(Self {
-            child,
-            config_path,
-            admin_port,
-            tunnel_name: spec.tunnel_name,
-            port_type: spec.port_type,
-            started_at: Instant::now(),
-            http,
-            log_flags,
-        })
+        let native = NativeFrpcClient::spawn(spec).await?;
+        Ok(Self { native })
     }
 
     pub fn recent_logs(&self) -> Vec<String> {
-        self.log_flags
-            .lock()
-            .map(|g| g.lines.iter().cloned().collect())
-            .unwrap_or_default()
+        self.native.recent_logs()
     }
 
     pub async fn check_health(&mut self) -> FrpcHealth {
-        if let Ok(Some(status)) = self.child.try_wait() {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            let tail: Vec<String> = self
-                .log_flags
-                .lock()
-                .map(|g| {
-                    let non_empty: Vec<&String> =
-                        g.lines.iter().filter(|l| !l.trim().is_empty()).collect();
-                    let start = non_empty.len().saturating_sub(3);
-                    non_empty[start..].iter().map(|s| (*s).clone()).collect()
-                })
-                .unwrap_or_default();
-            if tail.is_empty() {
-                return FrpcHealth::ProcessExited(format!("frpc exited with status {}", status));
-            }
-            return FrpcHealth::ProcessExited(format!(
-                "frpc exited with status {} | {}",
-                status,
-                tail.join(" ; ")
-            ));
-        }
-
-        if let Ok(guard) = self.log_flags.lock() {
-            if let Some(ref err) = guard.fatal_error {
-                return FrpcHealth::Unhealthy(err.clone());
-            }
-        }
-
-        let url = format!("http://127.0.0.1:{}/api/status", self.admin_port);
-        if let Ok(resp) = self.http.get(&url).send().await {
-            if resp.status().is_success() {
-                if let Ok(text) = resp.text().await {
-                    if let Some(state) = parse_frpc_admin_status(&text, self.port_type, &self.tunnel_name) {
-                        return state;
-                    }
-                }
-            }
-        }
-
-        if self.started_at.elapsed() < Duration::from_secs(6) {
-            let started = self
-                .log_flags
-                .lock()
-                .map(|g| g.proxy_started)
-                .unwrap_or(false);
-            if started {
-                return FrpcHealth::Healthy;
-            }
-            return FrpcHealth::Starting;
-        }
-
-        let started = self
-            .log_flags
-            .lock()
-            .map(|g| g.proxy_started)
-            .unwrap_or(false);
-        if started {
-            FrpcHealth::Healthy
-        } else {
-            FrpcHealth::Unhealthy("frpc admin status unreachable and proxy not started".to_string())
-        }
+        self.native.check_health().await
     }
 
     pub async fn stop(&mut self) {
-        let _ = self.child.kill().await;
-        let _ = tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await;
-        let _ = tokio::fs::remove_file(&self.config_path).await;
+        self.native.stop().await;
     }
-}
-
-fn spawn_log_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
-    reader: R,
-    flags: Arc<Mutex<LogFlags>>,
-) {
-    tokio::spawn(async move {
-        let mut lines = BufReader::new(reader).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            let lower = line.to_ascii_lowercase();
-            if let Ok(mut g) = flags.lock() {
-                if g.lines.len() >= MAX_RULE_LOGS {
-                    g.lines.pop_front();
-                }
-                g.lines.push_back(line.clone());
-
-                if lower.contains("start proxy success") || lower.contains("启动成功") {
-                    g.proxy_started = true;
-                    g.fatal_error = None;
-                } else if lower.contains("login to server failed")
-                    || lower.contains("start error")
-                    || lower.contains("already exist")
-                    || lower.contains("启动失败")
-                    || lower.contains("connection refused")
-                    || lower.contains("i/o deadline reached")
-                {
-                    g.fatal_error = Some(line);
-                }
-            }
-        }
-    });
 }
 
 #[derive(Deserialize)]
@@ -276,6 +97,7 @@ struct AdminProxyEntry {
     err: String,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn parse_frpc_admin_status(
     json_str: &str,
     port_type: PortType,
@@ -303,60 +125,15 @@ fn parse_frpc_admin_status(
     }
 }
 
-pub fn allocate_loopback_port() -> Result<u16> {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .context("failed to bind ephemeral loopback port for frpc webServer")?;
-    let port = listener.local_addr()?.port();
-    drop(listener);
-    Ok(port)
-}
-
-pub fn resolve_frpc_path(configured: &str) -> String {
-    let trimmed = configured.trim();
-    if trimmed.is_empty() || trimmed == "frpc" {
-        for cand in ["./frpc", "./bin/frpc", "/usr/local/bin/frpc", "/usr/bin/frpc"] {
-            if Path::new(cand).is_file() {
-                return cand.to_string();
-            }
-        }
-        "frpc".to_string()
-    } else {
-        trimmed.to_string()
+pub async fn detect_frpc(_configured: &str) -> FrpcBinaryInfo {
+    FrpcBinaryInfo {
+        found: true,
+        resolved_path: "builtin (rust-frp)".to_string(),
+        version: Some(format!("builtin-{}", BUILTIN_FRP_VERSION)),
     }
 }
 
-pub async fn detect_frpc(configured: &str) -> FrpcBinaryInfo {
-    let resolved = resolve_frpc_path(configured);
-    let out = Command::new(&resolved)
-        .arg("-v")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .await;
-
-    match out {
-        Ok(o) if o.status.success() => {
-            let ver = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            let ver = if ver.is_empty() {
-                String::from_utf8_lossy(&o.stderr).trim().to_string()
-            } else {
-                ver
-            };
-            FrpcBinaryInfo {
-                found: true,
-                resolved_path: resolved,
-                version: if ver.is_empty() { None } else { Some(ver) },
-            }
-        }
-        _ => FrpcBinaryInfo {
-            found: false,
-            resolved_path: resolved,
-            version: None,
-        },
-    }
-}
-
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn generate_toml_config(spec: &FrpcConfigSpec) -> Result<String> {
     let mut root = Table::new();
     root.insert("serverAddr".into(), spec.server_addr.clone().into());
@@ -453,6 +230,7 @@ pub fn generate_toml_config(spec: &FrpcConfigSpec) -> Result<String> {
     toml::to_string(&root).map_err(|e| anyhow!("failed to serialize TOML: {}", e))
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn generate_ini_config(spec: &FrpcConfigSpec) -> String {
     let mut out = String::new();
     out.push_str("[common]\n");

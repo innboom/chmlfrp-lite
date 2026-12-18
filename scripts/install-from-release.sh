@@ -142,12 +142,8 @@ echo "[5/5] 启动 systemd 服务..."
 systemctl daemon-reload
 systemctl enable --now chmlfrp-lite
 
-if ! command -v frpc >/dev/null 2>&1 && [[ ! -f "${INSTALL_DIR}/frpc" ]]; then
-  echo ""
-  echo "[提示] 尚未检测到 frpc，请下载 ChmlFrp 官方 Linux frpc 放入 ${INSTALL_DIR}/frpc 并执行 chmod +x ${INSTALL_DIR}/frpc"
-fi
-
 IP_HINT="$(hostname -I 2>/dev/null | awk '{print $1}')"
 echo ""
-echo "安装完成！管理面板地址: http://${IP_HINT:-<Debian-IP>}:9090"
+echo "安装完成！（已内置纯 Rust FRP 内核，无需额外下载 frpc）"
+echo "管理面板地址: http://${IP_HINT:-<Debian-IP>}:9090"
 echo "查看运行日志: journalctl -u chmlfrp-lite -f"
