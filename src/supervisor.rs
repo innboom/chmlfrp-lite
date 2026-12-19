@@ -908,24 +908,15 @@ impl Supervisor {
         if strategy == SwitchStrategy::DeleteOldThenCreateNew {
             if let Some(tid) = old_tunnel_id {
                 self.stop_old_process_only(&rule.id).await;
-                if let Some(ref tname) = old_tunnel_name {
-                    let _ = client.offline_tunnel(&token, tname).await;
-                }
-                match client.delete_tunnel(&token, tid).await {
-                    Ok(_) => {
-                        old_deleted = true;
-                        self.logs.info(
-                            "supervisor",
-                            format!("Deleted old tunnel #{} before creating replacement", tid),
-                        );
-                    }
-                    Err(e) => {
-                        self.logs.warn(
-                            "supervisor",
-                            format!("Failed deleting old tunnel #{}: {}", tid, e),
-                        );
-                    }
-                }
+                old_deleted = self
+                    .offline_and_delete_tunnel(
+                        &client,
+                        &token,
+                        tid,
+                        old_tunnel_name.as_deref(),
+                        "before creating replacement",
+                    )
+                    .await;
             }
         }
 
@@ -1026,24 +1017,40 @@ impl Supervisor {
                     continue;
                 }
 
-                // Resolve created tunnel_id from /tunnel
-                let created = match client.get_tunnels(&token).await {
-                    Ok(list) => {
-                        let found = list
-                            .into_iter()
-                            .find(|t| t.name == tunnel_name && t.node == candidate.name);
-                        if found.is_none() {
-                            last_err = format!("created tunnel '{}' not visible in /tunnel", tunnel_name);
+                // Resolve created tunnel_id from /tunnel (retry briefly for eventual consistency)
+                let mut created = None;
+                for attempt in 0..3 {
+                    match client.get_tunnels(&token).await {
+                        Ok(list) => {
+                            if let Some(found) = list
+                                .into_iter()
+                                .find(|t| t.name == tunnel_name && t.node == candidate.name)
+                            {
+                                created = Some(found);
+                                break;
+                            }
+                            last_err = format!(
+                                "created tunnel '{}' not visible in /tunnel",
+                                tunnel_name
+                            );
                         }
-                        found
+                        Err(e) => {
+                            last_err = format!("failed querying /tunnel after create: {}", e);
+                        }
                     }
-                    Err(e) => {
-                        last_err = format!("failed querying /tunnel after create: {}", e);
-                        None
+                    if attempt < 2 {
+                        tokio::time::sleep(Duration::from_millis(300 * (attempt + 1) as u64)).await;
                     }
-                };
+                }
 
                 let Some(tunnel) = created else {
+                    self.logs.warn(
+                        "supervisor",
+                        format!(
+                            "Could not resolve newly created tunnel '{}' on '{}' after retries: {}",
+                            tunnel_name, candidate.name, last_err
+                        ),
+                    );
                     continue;
                 };
 
@@ -1064,7 +1071,14 @@ impl Supervisor {
                     Ok(p) => p,
                     Err(e) => {
                         last_err = format!("frpc startup on {} failed: {}", candidate.name, e);
-                        let _ = client.delete_tunnel(&token, tunnel.id).await;
+                        self.offline_and_delete_tunnel(
+                            &client,
+                            &token,
+                            tunnel.id,
+                            Some(&tunnel.name),
+                            "rollback after frpc startup failure",
+                        )
+                        .await;
                         continue;
                     }
                 };
@@ -1100,19 +1114,14 @@ impl Supervisor {
                 if !old_deleted {
                     self.stop_old_process_only(&rule.id).await;
                     if let Some(old_id) = old_tunnel_id {
-                        if let Some(ref old_name) = old_tunnel_name {
-                            let _ = client.offline_tunnel(&token, old_name).await;
-                        }
-                        match client.delete_tunnel(&token, old_id).await {
-                            Ok(_) => self.logs.info(
-                                "supervisor",
-                                format!("Deleted old tunnel #{} after switch", old_id),
-                            ),
-                            Err(e) => self.logs.warn(
-                                "supervisor",
-                                format!("Failed deleting old tunnel #{}: {}", old_id, e),
-                            ),
-                        }
+                        self.offline_and_delete_tunnel(
+                            &client,
+                            &token,
+                            old_id,
+                            old_tunnel_name.as_deref(),
+                            "after switch",
+                        )
+                        .await;
                     }
                 }
 
@@ -1394,6 +1403,63 @@ impl Supervisor {
         }
     }
 
+    async fn offline_and_delete_tunnel(
+        &self,
+        client: &ChmlFrpClient,
+        token: &str,
+        tunnel_id: i64,
+        tunnel_name: Option<&str>,
+        context: &str,
+    ) -> bool {
+        if let Some(name) = tunnel_name {
+            if let Err(e) = client.offline_tunnel(token, name).await {
+                self.logs.warn(
+                    "supervisor",
+                    format!(
+                        "Failed offlining tunnel #{} ({}) [{}]: {}",
+                        tunnel_id, name, context, e
+                    ),
+                );
+            }
+        }
+        for attempt in 0..2 {
+            match client.delete_tunnel(token, tunnel_id).await {
+                Ok(_) => {
+                    self.logs.info(
+                        "supervisor",
+                        format!("Deleted tunnel #{} [{}]", tunnel_id, context),
+                    );
+                    return true;
+                }
+                Err(e) => {
+                    let msg = e.to_string();
+                    if is_tunnel_already_gone_err(&msg) {
+                        self.logs.info(
+                            "supervisor",
+                            format!(
+                                "Tunnel #{} already absent on remote [{}]: {}",
+                                tunnel_id, context, msg
+                            ),
+                        );
+                        return true;
+                    }
+                    if attempt == 0 {
+                        tokio::time::sleep(Duration::from_millis(400)).await;
+                    } else {
+                        self.logs.warn(
+                            "supervisor",
+                            format!(
+                                "Failed deleting tunnel #{} [{}] after retry: {}",
+                                tunnel_id, context, msg
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+        false
+    }
+
     async fn set_cert_status(&self, rule_id: &str, status: Option<String>) {
         let mut map = self.runtimes.write().await;
         if let Some(rt) = map.get_mut(rule_id) {
@@ -1616,6 +1682,11 @@ async fn tcp_probe(host: &str, port: u16, timeout_ms: u64) -> bool {
     )
 }
 
+fn is_tunnel_already_gone_err(msg: &str) -> bool {
+    let lower = msg.to_lowercase();
+    msg.contains("不存在") || msg.contains("不属于你") || lower.contains("not found")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1664,5 +1735,14 @@ mod tests {
             choose_switch_strategy(true, 4, 4, false),
             SwitchStrategy::CreateNewThenDeleteOld
         );
+    }
+
+    #[test]
+    fn tunnel_already_gone_detection() {
+        assert!(is_tunnel_already_gone_err(
+            "/delete_tunnel failed (code=403): 此隧道不属于你，或隧道不存在"
+        ));
+        assert!(is_tunnel_already_gone_err("tunnel not found"));
+        assert!(!is_tunnel_already_gone_err("request timed out"));
     }
 }
