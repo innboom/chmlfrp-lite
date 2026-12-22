@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChmlFrp Lite — 超低内存、零外部依赖的 ChmlFrp 守护面板</title>
+<meta name="description" content="ChmlFrp Lite 是基于 Rust 的 ChmlFrp 第三方高可用守护客户端与 Web 控制面板，内置纯 Rust frpc 核心，单进程仅约 7.5 MB RSS，支持 1 秒自动切换、阿里云 DNS 自动解析、免费 HTTPS 证书与 Webhook 告警。">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='8' fill='%23f6821f'/%3E%3Cpath d='M16 6.5V12M16 20V25.5' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' opacity='.55'/%3E%3Ccircle cx='8.5' cy='16' r='2.3' fill='%23fff'/%3E%3Cpath d='M11 16H24M19.5 11.5L24 16L19.5 20.5' fill='none' stroke='%23fff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+:root{
+  --font-sans:"Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,"SF Pro Text",Roboto,"Helvetica Neue","PingFang SC","HarmonyOS Sans SC","MiSans","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  --font-mono:"Cascadia Mono","JetBrains Mono",Consolas,ui-monospace,SFMono-Regular,Menlo,monospace;
+  --bg:#f8f9fb;
+  --surface:#ffffff;
+  --surface-alt:#f2f4f7;
+  --border:#e4e7ec;
+  --border-strong:#d0d5dd;
+  --text:#101828;
+  --text-sec:#475467;
+  --muted:#667085;
+  --pri:#f38020;
+  --pri-hover:#d96b10;
+  --pri-bg:#fff4eb;
+  --pri-text:#c45a00;
+  --pri-border:#fbd0ad;
+  --ok:#12b76a;
+  --ok-bg:#ecfdf3;
+  --ok-text:#027a48;
+  --ok-border:#abefc6;
+  --code-bg:#14171f;
+  --code-text:#e5e7eb;
+  --shadow-sm:0 1px 2px rgba(16,24,40,.05);
+  --shadow-md:0 10px 28px rgba(16,24,40,.08);
+  --shadow-lg:0 24px 60px rgba(16,24,40,.12);
+  --nav-bg:rgba(248,249,251,.84);
+}
+[data-theme="dark"]{
+  --bg:#0b0d12;
+  --surface:#12151c;
+  --surface-alt:#191d27;
+  --border:#232836;
+  --border-strong:#343b4d;
+  --text:#f3f4f6;
+  --text-sec:#b4bccb;
+  --muted:#8792a6;
+  --pri:#f6821f;
+  --pri-hover:#ff983d;
+  --pri-bg:rgba(246,130,31,.13);
+  --pri-text:#ff9d4d;
+  --pri-border:rgba(246,130,31,.35);
+  --ok:#34d399;
+  --ok-bg:rgba(52,211,153,.12);
+  --ok-text:#34d399;
+  --ok-border:rgba(52,211,153,.3);
+  --code-bg:#080a0e;
+  --code-text:#e5e7eb;
+  --shadow-sm:0 1px 2px rgba(0,0,0,.35);
+  --shadow-md:0 12px 32px rgba(0,0,0,.45);
+  --shadow-lg:0 24px 64px rgba(0,0,0,.6);
+  --nav-bg:rgba(11,13,18,.82);
+}
+
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;
+  font-family:var(--font-sans);
+  background:var(--bg);
+  color:var(--text);
+  line-height:1.6;
+  -webkit-font-smoothing:antialiased;
+  font-variant-numeric:tabular-nums;
+  transition:background .18s ease,color .18s ease;
+}
+a{color:inherit;text-decoration:none}
+button{font-family:inherit;cursor:pointer}
+code,pre{font-family:var(--font-mono)}
+
+.container{max-width:1120px;margin:0 auto;padding:0 24px}
+
+/* Navbar */
+.nav-wrap{
+  position:sticky;top:0;z-index:50;
+  background:var(--nav-bg);
+  backdrop-filter:blur(12px);
+  -webkit-backdrop-filter:blur(12px);
+  border-bottom:1px solid var(--border);
+}
+.nav{
+  height:64px;display:flex;align-items:center;justify-content:space-between;gap:16px;
+}
+.brand{
+  display:inline-flex;align-items:center;gap:10px;
+  font-weight:700;font-size:16px;letter-spacing:-.02em;white-space:nowrap;
+}
+.brand .lite{font-weight:400;color:var(--muted)}
+.nav-links{display:flex;align-items:center;gap:26px;font-size:14px;font-weight:500;color:var(--text-sec)}
+.nav-links a:hover{color:var(--text)}
+.nav-actions{display:flex;align-items:center;gap:10px}
+.icon-btn{
+  width:36px;height:36px;border-radius:8px;border:1px solid var(--border);
+  background:var(--surface);color:var(--text-sec);
+  display:inline-flex;align-items:center;justify-content:center;
+  transition:background .15s,border-color .15s,color .15s;
+}
+.icon-btn:hover{background:var(--surface-alt);border-color:var(--border-strong);color:var(--text)}
+
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  padding:9px 16px;border-radius:8px;font-size:14px;font-weight:600;
+  border:1px solid transparent;transition:all .15s ease;white-space:nowrap;
+}
+.btn-lg{padding:12px 22px;font-size:15px;border-radius:10px}
+.btn-pri{background:var(--pri);color:#fff;box-shadow:0 1px 2px rgba(243,128,32,.35)}
+.btn-pri:hover{background:var(--pri-hover);transform:translateY(-1px)}
+.btn-sec{background:var(--surface);color:var(--text);border-color:var(--border-strong);box-shadow:var(--shadow-sm)}
+.btn-sec:hover{background:var(--surface-alt)}
+.btn-sm{padding:7px 13px;font-size:13px;border-radius:7px}
+
+/* Hero */
+.hero{
+  position:relative;overflow:hidden;
+  padding:72px 0 64px;
+}
+.hero::before{
+  content:"";position:absolute;inset:-120px 0 auto 0;height:520px;pointer-events:none;
+  background:radial-gradient(640px 280px at 50% 0%,rgba(246,130,31,.14),transparent 70%);
+}
+.hero-inner{position:relative;display:grid;grid-template-columns:1.15fr .95fr;gap:48px;align-items:center}
+.pill{
+  display:inline-flex;align-items:center;gap:8px;
+  padding:5px 12px;border-radius:999px;
+  background:var(--pri-bg);border:1px solid var(--pri-border);
+  color:var(--pri-text);font-size:12.5px;font-weight:600;
+  margin-bottom:20px;
+}
+.pill-dot{width:7px;height:7px;border-radius:50%;background:var(--pri);box-shadow:0 0 0 3px rgba(246,130,31,.22)}
+h1{
+  margin:0 0 18px;
+  font-size:clamp(34px,4.6vw,52px);
+  line-height:1.14;letter-spacing:-.035em;font-weight:800;
+}
+h1 .accent{color:var(--pri)}
+.hero-desc{
+  margin:0 0 28px;font-size:16.5px;color:var(--text-sec);max-width:520px;line-height:1.7;
+}
+.hero-cta{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:34px}
+.stats{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;
+  padding-top:24px;border-top:1px solid var(--border);
+}
+.stat b{display:block;font-size:22px;font-weight:800;letter-spacing:-.02em;color:var(--text)}
+.stat span{font-size:12.5px;color:var(--muted)}
+
+/* Mockup Preview Card */
+.mock{
+  background:var(--surface);border:1px solid var(--border);border-radius:14px;
+  box-shadow:var(--shadow-lg);overflow:hidden;
+}
+.mock-bar{
+  height:40px;padding:0 14px;background:var(--surface-alt);border-bottom:1px solid var(--border);
+  display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--muted);
+}
+.mock-dots{display:flex;gap:6px}
+.mock-dots i{width:9px;height:9px;border-radius:50%;background:var(--border-strong);display:block}
+.mock-body{padding:18px}
+.mock-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.mock-title{font-size:13.5px;font-weight:700}
+.badge{
+  display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;
+  font-size:11.5px;font-weight:600;
+}
+.badge-ok{background:var(--ok-bg);color:var(--ok-text);border:1px solid var(--ok-border)}
+.badge-pri{background:var(--pri-bg);color:var(--pri-text);border:1px solid var(--pri-border)}
+.tunnel-row{
+  border:1px solid var(--border);border-radius:10px;padding:13px 14px;margin-bottom:10px;
+  background:var(--bg);
+}
+.tunnel-row:last-child{margin-bottom:0}
+.t-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.t-name{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13.5px}
+.t-addr{
+  font-family:var(--font-mono);font-size:12px;color:var(--text-sec);
+  background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:5px 9px;
+  margin-bottom:7px;
+}
+.t-meta{display:flex;flex-wrap:wrap;gap:12px;font-size:11.5px;color:var(--muted)}
+.mock-foot{
+  margin-top:14px;padding-top:12px;border-top:1px dashed var(--border);
+  display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--muted);
+}
+.mock-foot b{color:var(--text);font-weight:600}
+
+/* Sections */
+section.block{padding:72px 0}
+section.block.alt{background:var(--surface);border-top:1px solid var(--border);border-bottom:1px solid var(--border)}
+.sec-head{text-align:center;max-width:640px;margin:0 auto 44px}
+.sec-eyebrow{
+  font-size:12.5px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;
+  color:var(--pri-text);margin-bottom:10px;
+}
+h2{margin:0 0 12px;font-size:clamp(26px,3.2vw,34px);letter-spacing:-.028em;font-weight:800;line-height:1.2}
+.sec-head p{margin:0;color:var(--text-sec);font-size:15.5px}
+
+/* Feature grid */
+.features{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.f-card{
+  background:var(--surface);border:1px solid var(--border);border-radius:12px;
+  padding:24px;box-shadow:var(--shadow-sm);
+  transition:transform .16s ease,border-color .16s ease,box-shadow .16s ease;
+}
+section.block.alt .f-card{background:var(--bg)}
+.f-card:hover{transform:translateY(-2px);border-color:var(--pri-border);box-shadow:var(--shadow-md)}
+.f-ico{
+  width:40px;height:40px;border-radius:9px;
+  background:var(--pri-bg);color:var(--pri);border:1px solid var(--pri-border);
+  display:inline-flex;align-items:center;justify-content:center;margin-bottom:15px;
+}
+.f-card h3{margin:0 0 8px;font-size:16px;font-weight:700;letter-spacing:-.01em}
+.f-card p{margin:0;font-size:13.8px;color:var(--text-sec);line-height:1.65}
+
+/* Install tabs */
+.install-box{
+  max-width:820px;margin:0 auto;
+  background:var(--surface);border:1px solid var(--border);border-radius:14px;
+  box-shadow:var(--shadow-md);overflow:hidden;
+}
+.tabs{
+  display:flex;gap:4px;padding:10px 12px 0;background:var(--surface-alt);border-bottom:1px solid var(--border);
+}
+.tab-btn{
+  padding:9px 16px;border:none;border-bottom:2px solid transparent;
+  background:transparent;color:var(--muted);font-size:13.5px;font-weight:600;
+  transition:color .15s,border-color .15s;
+}
+.tab-btn:hover{color:var(--text)}
+.tab-btn.active{color:var(--pri-text);border-bottom-color:var(--pri)}
+.tab-panel{display:none;padding:24px}
+.tab-panel.active{display:block}
+.tab-panel p{margin:0 0 12px;font-size:14px;color:var(--text-sec)}
+.cmd-wrap{
+  position:relative;background:var(--code-bg);color:var(--code-text);
+  border-radius:10px;padding:16px 86px 16px 18px;overflow-x:auto;
+  font-family:var(--font-mono);font-size:13px;line-height:1.65;
+}
+.copy-btn{
+  position:absolute;top:11px;right:11px;
+  padding:5px 11px;border-radius:6px;border:1px solid rgba(255,255,255,.16);
+  background:rgba(255,255,255,.08);color:#fff;font-size:12px;font-weight:600;
+  transition:background .15s;
+}
+.copy-btn:hover{background:rgba(255,255,255,.18)}
+.install-tip{
+  margin-top:14px;font-size:13px;color:var(--muted);
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+}
+
+/* Downloads */
+.dl-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.dl-card{
+  background:var(--surface);border:1px solid var(--border);border-radius:12px;
+  padding:20px;display:flex;flex-direction:column;gap:10px;box-shadow:var(--shadow-sm);
+  transition:border-color .15s,box-shadow .15s;
+}
+.dl-card:hover{border-color:var(--border-strong);box-shadow:var(--shadow-md)}
+.dl-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dl-os{font-weight:700;font-size:15px}
+.dl-arch{
+  font-family:var(--font-mono);font-size:11.5px;color:var(--muted);
+  background:var(--surface-alt);padding:2px 7px;border-radius:5px;border:1px solid var(--border);
+}
+.dl-desc{font-size:13px;color:var(--text-sec);flex:1}
+.dl-note{text-align:center;margin-top:22px;font-size:13.5px;color:var(--muted)}
+.dl-note a{color:var(--pri-text);font-weight:600}
+.dl-note a:hover{text-decoration:underline}
+
+/* FAQ */
+.faq{max-width:780px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+details.faq-item{
+  background:var(--surface);border:1px solid var(--border);border-radius:10px;
+  padding:16px 20px;box-shadow:var(--shadow-sm);
+}
+section.block.alt details.faq-item{background:var(--bg)}
+details.faq-item summary{
+  font-weight:650;font-size:15px;cursor:pointer;list-style:none;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+}
+details.faq-item summary::-webkit-details-marker{display:none}
+details.faq-item summary::after{
+  content:"+";font-size:19px;font-weight:400;color:var(--muted);line-height:1;
+}
+details.faq-item[open] summary::after{content:"−";color:var(--pri)}
+details.faq-item p{margin:12px 0 0;font-size:14px;color:var(--text-sec);line-height:1.7}
+details.faq-item a{color:var(--pri-text);font-weight:500}
+details.faq-item a:hover{text-decoration:underline}
+
+/* Footer */
+footer{
+  padding:40px 0;border-top:1px solid var(--border);background:var(--surface);
+  font-size:13px;color:var(--muted);
+}
+.foot-inner{display:flex;align-items:flex-start;justify-content:space-between;gap:28px;flex-wrap:wrap}
+.foot-links{display:flex;flex-wrap:wrap;gap:18px;font-weight:500}
+.foot-links a:hover{color:var(--text)}
+.foot-note{max-width:560px;line-height:1.65;margin-top:8px}
+
+/* Responsive */
+@media (max-width:920px){
+  .hero-inner{grid-template-columns:1fr;gap:36px}
+  .features,.dl-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .nav-links{display:none}
+}
+@media (max-width:600px){
+  .hero{padding:48px 0 44px}
+  section.block{padding:52px 0}
+  .features,.dl-grid{grid-template-columns:1fr}
+  .stats{gap:10px}
+  .stat b{font-size:19px}
+  .nav-actions .btn-text-hide{display:none}
+}
+</style>
+</head>
+<body>
+
+<header class="nav-wrap">
+  <div class="container nav">
+    <a class="brand" href="#top" aria-label="ChmlFrp Lite 首页">
+      <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">
+        <rect x="1" y="1" width="30" height="30" rx="8" fill="#f6821f"/>
+        <path d="M16 6.5V12M16 20V25.5" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".55"/>
+        <circle cx="8.5" cy="16" r="2.3" fill="#fff"/>
+        <path d="M11 16H24M19.5 11.5L24 16L19.5 20.5" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>ChmlFrp <span class="lite">Lite</span></span>
+    </a>
+
+    <nav class="nav-links" aria-label="主导航">
+      <a href="#features">核心特性</a>
+      <a href="#install">一键安装</a>
+      <a href="#downloads">多平台下载</a>
+      <a href="#faq">常见问题</a>
+    </nav>
+
+    <div class="nav-actions">
+      <button class="icon-btn" id="themeBtn" type="button" title="切换深浅色主题" aria-label="切换深浅色主题">
+        <svg id="themeIcon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+        </svg>
+      </button>
+      <a class="btn btn-sec btn-sm" href="https://github.com/innboom/chmlfrp-lite" target="_blank" rel="noopener">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.7 5.4-5.27 5.69.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+        </svg>
+        <span class="btn-text-hide">GitHub</span>
+      </a>
+      <a class="btn btn-pri btn-sm" href="https://github.com/innboom/chmlfrp-lite/releases/latest" target="_blank" rel="noopener">立即下载</a>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+  <!-- Hero -->
+  <section class="hero">
+    <div class="container hero-inner">
+      <div>
+        <div class="pill">
+          <span class="pill-dot"></span>
+          <span>v0.1.9 · 内置纯 Rust frpc 核心 · 零外部依赖</span>
+        </div>
+        <h1>超低内存、全自动的<br><span class="accent">ChmlFrp 守护面板</span></h1>
+        <p class="hero-desc">
+          专为 Debian / Ubuntu 服务器、软路由、NAS 与 macOS 打造。单二进制内嵌控制面板与纯 Rust 穿透核心，支持 <strong>1 秒故障自动切换</strong>、<strong>阿里云 DNS 同步</strong>、<strong>免费 HTTPS 证书</strong>与 <strong>Webhook 告警</strong>。
+        </p>
+        <div class="hero-cta">
+          <a class="btn btn-pri btn-lg" href="#install">一键安装部署</a>
+          <a class="btn btn-sec btn-lg" href="https://github.com/innboom/chmlfrp-lite/releases/latest" target="_blank" rel="noopener">下载最新版本</a>
+        </div>
+        <div class="stats">
+          <div class="stat">
+            <b>~7.5 MB</b>
+            <span>常规单进程 RSS 内存</span>
+          </div>
+          <div class="stat">
+            <b>0 依赖</b>
+            <span>内置 Rust frpc 核心</span>
+          </div>
+          <div class="stat">
+            <b>1 秒</b>
+            <span>健康检测与自动换节点</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mini Dashboard Preview -->
+      <div class="mock" aria-label="控制面板界面示意">
+        <div class="mock-bar">
+          <div class="mock-dots"><i></i><i></i><i></i></div>
+          <span>ChmlFrp Lite · 127.0.0.1:9090</span>
+          <span class="badge badge-ok">● 运行中</span>
+        </div>
+        <div class="mock-body">
+          <div class="mock-top">
+            <span class="mock-title">托管隧道（2 / 2 在线）</span>
+            <span class="badge badge-pri">RSS 7.6 MB</span>
+          </div>
+
+          <div class="tunnel-row">
+            <div class="t-head">
+              <span class="t-name">web_https <span class="badge badge-pri">HTTPS</span> <span class="badge badge-ok">SSL 剩 85 天</span></span>
+              <span style="font-size:12px;color:var(--ok-text);font-weight:600">● running</span>
+            </div>
+            <div class="t-addr">app.example.com → 127.0.0.1:8080</div>
+            <div class="t-meta">
+              <span>节点：中国广州</span>
+              <span>DNS：CNAME 已同步</span>
+              <span>切换：0 次</span>
+            </div>
+          </div>
+
+          <div class="tunnel-row">
+            <div class="t-head">
+              <span class="t-name">linux_ssh <span class="badge badge-pri">TCP</span></span>
+              <span style="font-size:12px;color:var(--ok-text);font-weight:600">● running</span>
+            </div>
+            <div class="t-addr">ssh.example.com:22222 → 127.0.0.1:22</div>
+            <div class="t-meta">
+              <span>节点：自动选优</span>
+              <span>探活：1s 守护</span>
+              <span>告警：Webhook 已开启</span>
+            </div>
+          </div>
+
+          <div class="mock-foot">
+            <span>内置协议：<b>yamux v0 · FRP v1 · AES-128-CFB</b></span>
+            <span>自动更新：<b>已就绪</b></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Features -->
+  <section class="block alt" id="features">
+    <div class="container">
+      <div class="sec-head">
+        <div class="sec-eyebrow">Core Features</div>
+        <h2>装完即忘的无人值守穿透体验</h2>
+        <p>把选节点、切故障、改解析、续证书、发告警全部交给一个 5 MB 的静态单二进制。</p>
+      </div>
+
+      <div class="features">
+        <article class="f-card">
+          <div class="f-ico">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>
+          </div>
+          <h3>内置纯 Rust frpc 核心</h3>
+          <p>完整实现 yamux v0 与 FRP v1 控制流（含 AES-128-CFB 加密）及 https2http 插件。无需另外下载官方 frpc，单进程常规仅约 7.5 MB RSS。</p>
+        </article>
+
+        <article class="f-card">
+          <div class="f-ico">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          </div>
+          <h3>自动选优 &amp; 1 秒故障切换</h3>
+          <p>聚合节点属性与并发 TCP 测速自动打分；确认节点异常且本地服务正常后，自动冷却故障节点、新建隧道、下线重试删除旧隧道释放额度。</p>
+        </article>
+
+        <article class="f-card">
+          <div class="f-ico">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          </div>
+          <h3>阿里云 DNS 自动解析</h3>
+          <p>内置轻量 POP HMAC-SHA1 签名实现，切换节点或端口后自动更新 A / AAAA / CNAME 及游戏联机所需的 SRV 记录，也可直接在面板管理解析。</p>
+        </article>
+
+        <article class="f-card">
+          <div class="f-ico">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          </div>
+          <h3>Let's Encrypt 免费证书</h3>
+          <p>内置 ACME DNS-01 自动签发与到期前续签，本地只需运行普通 HTTP 服务，即可自动获得受浏览器信任的 HTTPS 访问与热加载。</p>
+        </article>
+
+        <article class="f-card">
+          <div class="f-ico">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          </div>
+          <h3>Webhook 实时告警推送</h3>
+          <p>原生支持企业微信机器人 Markdown，同时兼容钉钉、飞书与通用 JSON。节点切换、上线、下线状态即时推送，支持面板内一键测试。</p>
+        </article>
+
+        <article class="f-card">
+          <div class="f-ico">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          </div>
+          <h3>一键更新与极简面板</h3>
+          <p>网页一键 OAuth2 授权登录、7 种快速场景模板、深浅双色切换与访问密码保护。内置 GitHub Releases 自动更新与 SHA256 校验。</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- Quick Install -->
+  <section class="block" id="install">
+    <div class="container">
+      <div class="sec-head">
+        <div class="sec-eyebrow">Quick Start</div>
+        <h2>一行命令完成安装部署</h2>
+        <p>自动下载对应架构的静态二进制并注册为系统服务，安装后打开 <code>http://服务器IP:9090</code> 即可使用。</p>
+      </div>
+
+      <div class="install-box">
+        <div class="tabs" role="tablist">
+          <button class="tab-btn active" type="button" data-tab="linux">Debian / Ubuntu</button>
+          <button class="tab-btn" type="button" data-tab="macos">macOS</button>
+          <button class="tab-btn" type="button" data-tab="windows">Windows</button>
+        </div>
+
+        <div class="tab-panel active" id="tab-linux">
+          <p>下载并运行安装脚本（自动配置 <code>systemd</code> 守护服务与开机自启）：</p>
+          <div class="cmd-wrap">
+            <button class="copy-btn" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/innboom/chmlfrp-lite/main/scripts/install-from-release.sh -o install.sh && sudo bash install.sh innboom/chmlfrp-lite">复制</button>
+            <code>curl -fsSL https://raw.githubusercontent.com/innboom/chmlfrp-lite/main/scripts/install-from-release.sh -o install.sh &amp;&amp; sudo bash install.sh innboom/chmlfrp-lite</code>
+          </div>
+          <div class="install-tip">
+            <span>默认监听 <code>0.0.0.0:9090</code>，数据目录位于 <code>/opt/chmlfrp-lite/data</code>，升级时不会覆盖已有配置与证书。</span>
+          </div>
+        </div>
+
+        <div class="tab-panel" id="tab-macos">
+          <p>自动识别 Apple Silicon (<code>arm64</code>) / Intel (<code>amd64</code>) 并安装运行：</p>
+          <div class="cmd-wrap">
+            <button class="copy-btn" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/innboom/chmlfrp-lite/main/scripts/install-macos.sh | bash">复制</button>
+            <code>curl -fsSL https://raw.githubusercontent.com/innboom/chmlfrp-lite/main/scripts/install-macos.sh | bash</code>
+          </div>
+          <div class="install-tip">
+            <span>首次启动后可直接在浏览器访问 <code>http://127.0.0.1:9090</code> 完成 OAuth2 一键授权登录。</span>
+          </div>
+        </div>
+
+        <div class="tab-panel" id="tab-windows">
+          <p>从 GitHub Releases 下载 <code>chmlfrp-lite-windows-amd64.exe</code>，双击或通过 PowerShell 运行：</p>
+          <div class="cmd-wrap">
+            <button class="copy-btn" type="button" data-copy=".\chmlfrp-lite-windows-amd64.exe">复制</button>
+            <code>.\chmlfrp-lite-windows-amd64.exe</code>
+          </div>
+          <div class="install-tip">
+            <span>运行后会在当前目录生成 <code>data/</code> 保存配置与证书，浏览器打开 <code>http://127.0.0.1:9090</code> 即可管理。</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Downloads -->
+  <section class="block alt" id="downloads">
+    <div class="container">
+      <div class="sec-head">
+        <div class="sec-eyebrow">Downloads</div>
+        <h2>多平台原生二进制</h2>
+        <p>由 GitHub Actions 自动编译并附带 <code>SHA256SUMS.txt</code> 校验文件，无需自行配置 Rust 工具链。</p>
+      </div>
+
+      <div class="dl-grid">
+        <div class="dl-card">
+          <div class="dl-top"><span class="dl-os">Linux amd64</span><span class="dl-arch">static musl</span></div>
+          <div class="dl-desc">适用于 Debian / Ubuntu / CentOS 等常见 x86_64 服务器与虚拟机，静态链接零依赖。</div>
+          <a class="btn btn-sec btn-sm" href="https://github.com/innboom/chmlfrp-lite/releases/latest/download/chmlfrp-lite-linux-amd64" target="_blank" rel="noopener">下载 linux-amd64</a>
+        </div>
+        <div class="dl-card">
+          <div class="dl-top"><span class="dl-os">Linux arm64</span><span class="dl-arch">aarch64</span></div>
+          <div class="dl-desc">适用于树莓派、Armbian、软路由与 ARM 云服务器。</div>
+          <a class="btn btn-sec btn-sm" href="https://github.com/innboom/chmlfrp-lite/releases/latest/download/chmlfrp-lite-linux-arm64" target="_blank" rel="noopener">下载 linux-arm64</a>
+        </div>
+        <div class="dl-card">
+          <div class="dl-top"><span class="dl-os">Windows amd64</span><span class="dl-arch">.exe</span></div>
+          <div class="dl-desc">适用于 Windows 10 / 11 及 Windows Server，开箱即用。</div>
+          <a class="btn btn-sec btn-sm" href="https://github.com/innboom/chmlfrp-lite/releases/latest/download/chmlfrp-lite-windows-amd64.exe" target="_blank" rel="noopener">下载 windows-amd64.exe</a>
+        </div>
+        <div class="dl-card">
+          <div class="dl-top"><span class="dl-os">macOS Apple Silicon</span><span class="dl-arch">darwin-arm64</span></div>
+          <div class="dl-desc">原生支持 M1 / M2 / M3 / M4 系列 Mac。</div>
+          <a class="btn btn-sec btn-sm" href="https://github.com/innboom/chmlfrp-lite/releases/latest/download/chmlfrp-lite-darwin-arm64" target="_blank" rel="noopener">下载 darwin-arm64</a>
+        </div>
+        <div class="dl-card">
+          <div class="dl-top"><span class="dl-os">macOS Intel</span><span class="dl-arch">darwin-amd64</span></div>
+          <div class="dl-desc">适用于 Intel 芯片的 Mac 设备。</div>
+          <a class="btn btn-sec btn-sm" href="https://github.com/innboom/chmlfrp-lite/releases/latest/download/chmlfrp-lite-darwin-amd64" target="_blank" rel="noopener">下载 darwin-amd64</a>
+        </div>
+        <div class="dl-card">
+          <div class="dl-top"><span class="dl-os">全部版本与校验</span><span class="dl-arch">SHA256</span></div>
+          <div class="dl-desc">查看历史版本更新日志、预发布版本及 <code>SHA256SUMS.txt</code> 文件摘要。</div>
+          <a class="btn btn-pri btn-sm" href="https://github.com/innboom/chmlfrp-lite/releases" target="_blank" rel="noopener">前往 GitHub Releases</a>
+        </div>
+      </div>
+
+      <p class="dl-note">国内服务器下载缓慢？可在面板「系统配置 → 下载加速前缀」中填写 <code>https://gh-proxy.com/</code>。</p>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section class="block" id="faq">
+    <div class="container">
+      <div class="sec-head">
+        <div class="sec-eyebrow">FAQ</div>
+        <h2>常见问题</h2>
+      </div>
+
+      <div class="faq">
+        <details class="faq-item" open>
+          <summary>还需要另外下载官方 frpc 程序吗？</summary>
+          <p>不需要。从 <code>v0.1.7</code> 起，ChmlFrp Lite 已内置纯 Rust 实现的 <code>frpc</code> 核心（支持 <code>yamux v0</code>、FRP v1、AES-128-CFB 控制流加密与内置 <code>https2http</code> 插件），单个二进制文件即可直接启动并守护隧道。</p>
+        </details>
+
+        <details class="faq-item">
+          <summary>它和 ChmlFrp 官方是什么关系？</summary>
+          <p>ChmlFrp Lite 是基于 ChmlFrp 开放接口编写的开源第三方客户端与守护面板。所有的穿透节点资源、带宽限速、隧道配额和域名过白规则均由 <a href="https://www.chmlfrp.net/" target="_blank" rel="noopener">ChmlFrp 官方</a> 提供与维护，首次使用需先在 <a href="https://panel.chmlfrp.cn/" target="_blank" rel="noopener">ChmlFrp 官方控制台</a> 注册账号。</p>
+        </details>
+
+        <details class="faq-item">
+          <summary>实际运行占用多少内存？</summary>
+          <p>在 Debian x86_64 服务器上实测，单个 <code>chmlfrp-lite</code> 进程（同时包含 Web 面板、健康守护与内置穿透核心）常规常驻内存约 <strong>7.5 – 10 MB RSS</strong>，非常适合 512 MB 或 1 GB 小内存主机、树莓派与软路由。</p>
+        </details>
+
+        <details class="faq-item">
+          <summary>自动切换节点后，原来的域名还能访问吗？</summary>
+          <p>如果规则开启了阿里云 DNS 自动解析，换节点或换端口后会自动更新对应 <code>A</code> / <code>AAAA</code> / <code>CNAME</code> / <code>SRV</code> 记录。如果是 HTTPS 建站，还支持通过 Let's Encrypt 自动申请和续签免费 SSL 证书。</p>
+        </details>
+
+        <details class="faq-item">
+          <summary>在公网暴露控制面板安全吗？</summary>
+          <p>建议在右上角「系统配置」中设置 <strong>Web 访问密码</strong>，或仅通过 Tailscale / Cloudflare Tunnel / 内网地址访问 <code>9090</code> 端口。密码、API 令牌与 Webhook 密钥在面板展示和配置文件处理中均已做脱敏/权限保护。</p>
+        </details>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="container foot-inner">
+    <div>
+      <div class="brand" style="font-size:15px">
+        <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
+          <rect x="1" y="1" width="30" height="30" rx="8" fill="#f6821f"/>
+          <path d="M16 6.5V12M16 20V25.5" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".55"/>
+          <circle cx="8.5" cy="16" r="2.3" fill="#fff"/>
+          <path d="M11 16H24M19.5 11.5L24 16L19.5 20.5" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>ChmlFrp <span class="lite">Lite</span></span>
+      </div>
+      <p class="foot-note">
+        开源第三方客户端工具，仅提供本地守护与控制面板。节点资源、配额与线路服务均由 ChmlFrp 官方提供。
+      </p>
+    </div>
+
+    <div class="foot-links">
+      <a href="https://github.com/innboom/chmlfrp-lite" target="_blank" rel="noopener">GitHub 仓库</a>
+      <a href="https://github.com/innboom/chmlfrp-lite/releases" target="_blank" rel="noopener">Releases 下载</a>
+      <a href="https://www.chmlfrp.net/" target="_blank" rel="noopener">ChmlFrp 官网</a>
+      <a href="https://panel.chmlfrp.cn/" target="_blank" rel="noopener">ChmlFrp 控制台</a>
+      <a href="https://docs.chmlfrp.net/" target="_blank" rel="noopener">ChmlFrp 文档</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function(){
+  const root = document.documentElement;
+  const btn = document.getElementById('themeBtn');
+  const icon = document.getElementById('themeIcon');
+  const sun = '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>';
+  const moon = '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+
+  function applyTheme(t){
+    if(t === 'dark'){ root.setAttribute('data-theme','dark'); icon.innerHTML = sun; }
+    else { root.removeAttribute('data-theme'); icon.innerHTML = moon; }
+  }
+  const saved = localStorage.getItem('cl-site-theme');
+  applyTheme(saved || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  btn.addEventListener('click', function(){
+    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('cl-site-theme', next);
+    applyTheme(next);
+  });
+
+  // Tabs
+  document.querySelectorAll('.tab-btn').forEach(function(tab){
+    tab.addEventListener('click', function(){
+      const id = tab.getAttribute('data-tab');
+      document.querySelectorAll('.tab-btn').forEach(function(b){ b.classList.remove('active'); });
+      document.querySelectorAll('.tab-panel').forEach(function(p){ p.classList.remove('active'); });
+      tab.classList.add('active');
+      document.getElementById('tab-' + id).classList.add('active');
+    });
+  });
+
+  // Copy
+  document.querySelectorAll('.copy-btn').forEach(function(c){
+    c.addEventListener('click', function(){
+      const text = c.getAttribute('data-copy');
+      navigator.clipboard.writeText(text).then(function(){
+        const old = c.textContent;
+        c.textContent = '已复制';
+        setTimeout(function(){ c.textContent = old; }, 1400);
+      });
+    });
+  });
+})();
+</script>
+</body>
+</html>
