@@ -1,6 +1,13 @@
 /target/
 /target_verify/
 /data/
+/dist/
+/fnos/app/server/
+/fnos-cert/
+*.fpk
+developer.key
+developer.csr
+developer.crt
 *.exe
 *.old
 *.tmp

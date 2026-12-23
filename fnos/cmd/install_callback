@@ -1,0 +1,6 @@
+#!/bin/bash
+if [ -n "${TRIM_PKGVAR:-}" ]; then
+    mkdir -p "${TRIM_PKGVAR}/data" 2>/dev/null || true
+    chmod 700 "${TRIM_PKGVAR}/data" 2>/dev/null || true
+fi
+exit 0

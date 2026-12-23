@@ -1,0 +1,5 @@
+#!/bin/bash
+if [ "${wizard_clean_data:-keep}" = "clean" ] && [ -n "${TRIM_PKGVAR:-}" ] && [ -d "${TRIM_PKGVAR}/data" ]; then
+    rm -rf "${TRIM_PKGVAR}/data"
+fi
+exit 0

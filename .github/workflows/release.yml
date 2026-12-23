@@ -59,6 +59,15 @@ jobs:
           mkdir -p dist
           cp target/aarch64-unknown-linux-gnu/release/chmlfrp-lite dist/chmlfrp-lite-linux-arm64
 
+      - name: Build fnOS native packages (.fpk)
+        env:
+          FNOS_DEVELOPER_KEY: ${{ secrets.FNOS_DEVELOPER_KEY }}
+          FNOS_DEVELOPER_CRT: ${{ secrets.FNOS_DEVELOPER_CRT }}
+        run: |
+          sed -i 's/\r$//' scripts/build-fnos-fpk.sh
+          bash scripts/build-fnos-fpk.sh dist
+          ls -lh dist/
+
       - uses: actions/upload-artifact@v4
         with:
           name: linux-binaries

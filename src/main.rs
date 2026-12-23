@@ -2,6 +2,7 @@ mod acme;
 mod aliyun_dns;
 mod chmlfrp;
 mod config;
+mod dns_providers;
 mod frpc;
 mod frpc_proto;
 mod logging;
@@ -28,9 +29,31 @@ use tracing_subscriber::EnvFilter;
 use updater::SelfUpdater;
 use web_api::{build_router, AppState};
 
-fn parse_cli_args() -> (PathBuf, Option<String>) {
-    let mut config_path = PathBuf::from("./data/config.json");
-    let mut listen_override: Option<String> = None;
+struct CliArgs {
+    config_path: PathBuf,
+    listen_override: Option<String>,
+    unix_socket: Option<PathBuf>,
+    fnos_mode: bool,
+}
+
+fn parse_cli_args() -> CliArgs {
+    let mut config_path = std::env::var("CHMLFRP_CONFIG")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("./data/config.json"));
+    let mut listen_override = std::env::var("CHMLFRP_LISTEN")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    let mut unix_socket = std::env::var("CHMLFRP_UNIX_SOCKET")
+        .or_else(|_| std::env::var("SOCKET_PATH"))
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from);
+    let mut fnos_mode = std::env::var("FNOS_MODE")
+        .map(|v| matches!(v.trim(), "1" | "true" | "TRUE"))
+        .unwrap_or(false)
+        || std::env::var("TRIM_APPDEST").is_ok();
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -45,10 +68,23 @@ fn parse_cli_args() -> (PathBuf, Option<String>) {
                     listen_override = Some(val);
                 }
             }
+            "--unix-socket" | "--socket" => {
+                if let Some(val) = args.next() {
+                    unix_socket = Some(PathBuf::from(val));
+                }
+            }
+            "--fnos" => {
+                fnos_mode = true;
+            }
             _ => {}
         }
     }
-    (config_path, listen_override)
+    CliArgs {
+        config_path,
+        listen_override,
+        unix_socket,
+        fnos_mode,
+    }
 }
 
 fn main() -> Result<()> {
@@ -68,9 +104,11 @@ async fn async_main() -> Result<()> {
         )
         .init();
 
-    let (config_path, listen_override) = parse_cli_args();
-    updater::cleanup_stale_update_files();
-    let config_store = ConfigStore::load_or_init(config_path).await?;
+    let cli = parse_cli_args();
+    if !cli.fnos_mode {
+        updater::cleanup_stale_update_files();
+    }
+    let config_store = ConfigStore::load_or_init(cli.config_path).await?;
     let logs = LogBuffer::new();
     let restart_notify = Arc::new(Notify::new());
     let monitor = Arc::new(NodeMonitor::new(logs.clone()));
@@ -148,8 +186,8 @@ async fn async_main() -> Result<()> {
         });
     }
 
-    // Background GitHub Releases update check & optional auto-update loop
-    {
+    // Background GitHub Releases update check & optional auto-update loop (disabled in fnOS package mode)
+    if !cli.fnos_mode {
         let cfg_store = config_store.clone();
         let upd = updater.clone();
         let log_buf = logs.clone();
@@ -177,7 +215,7 @@ async fn async_main() -> Result<()> {
     }
 
     let cfg = config_store.get().await;
-    let listen_addr = listen_override.unwrap_or(cfg.listen_addr);
+    let listen_addr = cli.listen_override.unwrap_or(cfg.listen_addr);
     let state = AppState {
         config: config_store,
         monitor,
@@ -188,22 +226,55 @@ async fn async_main() -> Result<()> {
         logs: logs.clone(),
         started_at: Instant::now(),
         device_auth: Arc::new(tokio::sync::RwLock::new(None)),
+        fnos_mode: cli.fnos_mode,
     };
 
     let router = build_router(state);
-    let listener = tokio::net::TcpListener::bind(&listen_addr).await?;
-    logs.info(
-        "daemon",
-        format!(
-            "chmlfrp-lite v{} listening on http://{}",
-            updater::APP_VERSION,
-            listen_addr
-        ),
-    );
 
-    axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown_signal(restart_notify))
-        .await?;
+    if let Some(sock_path) = cli.unix_socket {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Some(parent) = sock_path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::remove_file(&sock_path);
+            let listener = tokio::net::UnixListener::bind(&sock_path)?;
+            let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o666));
+            logs.info(
+                "daemon",
+                format!(
+                    "chmlfrp-lite v{} listening on unix socket {} (fnos_mode={})",
+                    updater::APP_VERSION,
+                    sock_path.display(),
+                    cli.fnos_mode
+                ),
+            );
+            axum::serve(listener, router)
+                .with_graceful_shutdown(shutdown_signal(restart_notify))
+                .await?;
+            let _ = std::fs::remove_file(&sock_path);
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = sock_path;
+            anyhow::bail!("--unix-socket is only supported on Unix/Linux platforms");
+        }
+    } else {
+        let listener = tokio::net::TcpListener::bind(&listen_addr).await?;
+        logs.info(
+            "daemon",
+            format!(
+                "chmlfrp-lite v{} listening on http://{}",
+                updater::APP_VERSION,
+                listen_addr
+            ),
+        );
+
+        axum::serve(listener, router)
+            .with_graceful_shutdown(shutdown_signal(restart_notify))
+            .await?;
+    }
 
     logs.info("daemon", "Shutting down child frpc processes...");
     supervisor.cleanup_all_on_shutdown().await;

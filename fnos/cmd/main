@@ -1,0 +1,149 @@
+#!/bin/bash
+
+DATA_DIR="${TRIM_PKGVAR}/data"
+CONFIG_FILE="${DATA_DIR}/config.json"
+LOG_FILE="${TRIM_PKGVAR}/chmlfrp-lite.log"
+PID_FILE="${TRIM_PKGVAR}/app.pid"
+SOCKET_PATH="${TRIM_APPDEST}/app.sock"
+BIN_PATH="${TRIM_APPDEST}/server/chmlfrp-lite"
+
+log_msg() {
+    mkdir -p "${TRIM_PKGVAR}" 2>/dev/null || true
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}"
+}
+
+report_err() {
+    log_msg "ERROR: $1"
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+        echo "$1" > "${TRIM_TEMP_LOGFILE}"
+    fi
+}
+
+check_process() {
+    local pid="$1"
+    [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null
+}
+
+status_app() {
+    if [ -f "${PID_FILE}" ]; then
+        local pid
+        pid="$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')"
+        if check_process "${pid}"; then
+            return 0
+        fi
+        rm -f "${PID_FILE}"
+    fi
+    return 1
+}
+
+wait_ready() {
+    local pid="$1"
+    local ticks=0
+    while [ "${ticks}" -lt 16 ]; do
+        if ! check_process "${pid}"; then
+            return 1
+        fi
+        if [ -S "${SOCKET_PATH}" ]; then
+            if command -v curl >/dev/null 2>&1; then
+                if curl -fsS --max-time 2 --unix-socket "${SOCKET_PATH}" "http://localhost/__fnos_ready" >/dev/null 2>&1; then
+                    return 0
+                fi
+            else
+                return 0
+            fi
+        fi
+        sleep 0.5
+        ticks=$((ticks + 1))
+    done
+    return 2
+}
+
+start_app() {
+    if status_app; then
+        return 0
+    fi
+
+    if [ ! -d "${TRIM_PKGVAR}" ] || ! mkdir -p "${DATA_DIR}" 2>/dev/null; then
+        report_err "启动失败：无法创建应用运行时数据目录，请检查存储空间状态与权限。"
+        exit 1
+    fi
+    chmod 700 "${DATA_DIR}" 2>/dev/null || true
+
+    if [ ! -f "${BIN_PATH}" ]; then
+        report_err "启动失败：未找到应用主程序 (${BIN_PATH})，请尝试重新安装应用。"
+        exit 1
+    fi
+    if [ ! -x "${BIN_PATH}" ]; then
+        chmod +x "${BIN_PATH}" 2>/dev/null || {
+            report_err "启动失败：应用主程序缺少可执行权限且无法修复。"
+            exit 1
+        }
+    fi
+
+    rm -f "${SOCKET_PATH}"
+    log_msg "Starting ChmlFrp Lite on ${SOCKET_PATH} (config=${CONFIG_FILE}) ..."
+
+    cd "${TRIM_PKGVAR}" || exit 1
+    FNOS_MODE=1 "${BIN_PATH}" \
+        --fnos \
+        --config "${CONFIG_FILE}" \
+        --unix-socket "${SOCKET_PATH}" >> "${LOG_FILE}" 2>&1 &
+    local pid="$!"
+    printf "%s\n" "${pid}" > "${PID_FILE}"
+
+    wait_ready "${pid}"
+    local rc="$?"
+    if [ "${rc}" -eq 0 ]; then
+        log_msg "ChmlFrp Lite started and ready (pid=${pid})."
+        return 0
+    fi
+
+    stop_app >/dev/null 2>&1 || true
+    if [ "${rc}" -eq 1 ]; then
+        report_err "启动失败：ChmlFrp Lite 进程启动后立即退出，请检查应用配置文件或磁盘剩余空间。"
+    else
+        report_err "启动失败：等待统一网关 Socket 就绪超时（8 秒），请稍后重试。"
+    fi
+    exit 1
+}
+
+stop_app() {
+    log_msg "Stopping ChmlFrp Lite ..."
+    if [ -f "${PID_FILE}" ]; then
+        local pid
+        pid="$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')"
+        if check_process "${pid}"; then
+            kill -TERM "${pid}" 2>> "${LOG_FILE}" || true
+            local count=0
+            while check_process "${pid}" && [ "${count}" -lt 10 ]; do
+                sleep 1
+                count=$((count + 1))
+            done
+            if check_process "${pid}"; then
+                kill -KILL "${pid}" 2>> "${LOG_FILE}" || true
+            fi
+        fi
+        rm -f "${PID_FILE}"
+    fi
+    rm -f "${SOCKET_PATH}"
+    return 0
+}
+
+case "${1:-}" in
+    start)
+        start_app
+        ;;
+    stop)
+        stop_app
+        ;;
+    status)
+        if status_app; then
+            exit 0
+        fi
+        exit 3
+        ;;
+    *)
+        report_err "未知生命周期指令: ${1:-empty}"
+        exit 1
+        ;;
+esac

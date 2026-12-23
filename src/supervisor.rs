@@ -1,9 +1,9 @@
 use crate::acme::{normalize_domains, CertManager, CertificateInfo};
-use crate::aliyun_dns::AliyunDnsClient;
 use crate::chmlfrp::{
     ensure_api_auth, pick_remote_port, ChmlFrpClient, CreateTunnelRequest, NodeInfo, TunnelItem,
 };
 use crate::config::{AppConfig, ConfigStore, ManagedRule, PortType};
+use crate::dns_providers::DnsDispatcher;
 use crate::frpc::{format_host_port, FrpcConfigSpec, FrpcHealth, FrpcProcess, Https2HttpPluginSpec};
 use crate::logging::LogBuffer;
 use crate::node_monitor::{select_best_nodes, NodeMonitor};
@@ -804,7 +804,13 @@ impl Supervisor {
                     .await;
                 match self
                     .certs
-                    .ensure_cert_for_domains(&cfg, &doms, rule.dns.root_domain.as_deref(), false)
+                    .ensure_cert_for_domains(
+                        &cfg,
+                        &doms,
+                        rule.dns.root_domain.as_deref(),
+                        rule.dns.provider,
+                        false,
+                    )
                     .await
                 {
                     Ok(paths) => {
@@ -1083,15 +1089,15 @@ impl Supervisor {
                     }
                 };
 
-                // Sync Aliyun DNS if enabled
-                self.set_status_message(&rule.id, "正在同步阿里云 DNS 解析...")
+                // Sync DNS if enabled
+                self.set_status_message(&rule.id, "正在同步 DNS 解析...")
                     .await;
                 let dns_msg = if rule.dns.enabled {
-                    match AliyunDnsClient::new(
-                        &cfg.aliyun.access_key_id,
-                        &cfg.aliyun.access_key_secret,
-                    ) {
-                        Ok(dns) => match dns
+                    if !cfg.has_any_dns_provider() {
+                        Some("DNS skipped: 未配置 DNS 服务商凭据".to_string())
+                    } else {
+                        let dns = DnsDispatcher::from_config(&cfg);
+                        match dns
                             .sync_rule_dns(rule, &node_info, remote_port, cfg.aliyun.default_ttl)
                             .await
                         {
@@ -1103,8 +1109,7 @@ impl Supervisor {
                                 );
                                 Some(format!("DNS error: {}", e))
                             }
-                        },
-                        Err(e) => Some(format!("DNS skipped: {}", e)),
+                        }
                     }
                 } else {
                     None
@@ -1238,14 +1243,11 @@ impl Supervisor {
             format!("{}:{}", node_info.ip, tunnel.dorp)
         };
 
-        let dns_msg = if rule.dns.enabled {
-            match AliyunDnsClient::new(&cfg.aliyun.access_key_id, &cfg.aliyun.access_key_secret) {
-                Ok(dns) => dns
-                    .sync_rule_dns(rule, node_info, remote_port, cfg.aliyun.default_ttl)
-                    .await
-                    .ok(),
-                Err(_) => None,
-            }
+        let dns_msg = if rule.dns.enabled && cfg.has_any_dns_provider() {
+            DnsDispatcher::from_config(cfg)
+                .sync_rule_dns(rule, node_info, remote_port, cfg.aliyun.default_ttl)
+                .await
+                .ok()
         } else {
             None
         };
@@ -1300,7 +1302,13 @@ impl Supervisor {
                 .await;
             match self
                 .certs
-                .ensure_cert_for_domains(cfg, &domains, rule.dns.root_domain.as_deref(), false)
+                .ensure_cert_for_domains(
+                    cfg,
+                    &domains,
+                    rule.dns.root_domain.as_deref(),
+                    rule.dns.provider,
+                    false,
+                )
                 .await
             {
                 Ok(paths) => {
@@ -1536,14 +1544,20 @@ impl Supervisor {
         }
         let domains = resolve_rule_domains(&rule);
         if domains.is_empty() {
-            return Err(anyhow!("规则缺少绑定域名或阿里云解析域名"));
+            return Err(anyhow!("规则缺少绑定域名或 DNS 解析域名"));
         }
 
         self.set_cert_status(rule_id, Some("正在签发/续签 SSL 证书...".to_string()))
             .await;
         match self
             .certs
-            .ensure_cert_for_domains(&cfg, &domains, rule.dns.root_domain.as_deref(), force)
+            .ensure_cert_for_domains(
+                &cfg,
+                &domains,
+                rule.dns.root_domain.as_deref(),
+                rule.dns.provider,
+                force,
+            )
             .await
         {
             Ok(paths) => {

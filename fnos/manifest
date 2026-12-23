@@ -1,0 +1,17 @@
+appname=chmlfrp-lite
+version=0.1.10
+display_name=ChmlFrp Lite
+desc=超低内存、零外部依赖的 ChmlFrp 内网穿透高可用守护面板。内置纯 Rust 穿透核心（常规内存仅约 7.5 MB），支持节点并发测速选优、1 秒故障自动切换、阿里云/Cloudflare/腾讯云/华为云/DNSPod 多云 DNS 自动同步、Let's Encrypt 免费 HTTPS 证书自动签发续签与企微/钉钉/飞书 Webhook 告警，内置飞牛桌面与飞牛影视一键穿透模板。
+platform=x86
+source=thirdparty
+maintainer=innboom
+maintainer_url=https://github.com/innboom/chmlfrp-lite
+distributor=innboom
+distributor_url=https://github.com/innboom/chmlfrp-lite
+os_min_version=1.1.3100
+desktop_uidir=ui
+desktop_applaunchname=chmlfrp-lite.main
+ctl_stop=true
+checkport=false
+disable_authorization_path=true
+changelog=1. 首次适配飞牛 fnOS 原生应用（接入统一网关与系统管理员鉴权，新增飞牛桌面 5666 与飞牛影视 8005 一键模板）；2. 新增 Cloudflare、腾讯云 DNSPod、华为云 DNS、DNSPod Token 与阿里云多云 DNS 自动路由与免费 HTTPS 证书签发。

@@ -4,8 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ChmlFrp Lite · 极简守护面板</title>
-<link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<link rel="shortcut icon" href="/favicon.ico">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='8' fill='%23f6821f'/%3E%3Cpath d='M16 6.5V12M16 20V25.5' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' opacity='.55'/%3E%3Ccircle cx='8.5' cy='16' r='2.3' fill='%23fff'/%3E%3Cpath d='M11 16H24M19.5 11.5L24 16L19.5 20.5' fill='none' stroke='%23fff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
 :root{
   --font-sans:"Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,"SF Pro Text",Roboto,"Helvetica Neue","PingFang SC","HarmonyOS Sans SC","MiSans","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
@@ -156,6 +155,13 @@ tbody tr:hover td{background:var(--row-hover)}
 .tpl-btn:hover{border-color:var(--pri);color:var(--pri-text);background:var(--pri-bg)}
 .tpl-btn.active{background:var(--pri);color:var(--btn-pri-text);border-color:var(--pri)}
 .tpl-hint{margin-top:10px;font-size:12.5px;color:var(--pri-text);background:var(--pri-bg);border:1px solid var(--pri-border);border-radius:6px;padding:8px 12px;line-height:1.5}
+.dns-tab-bar{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.dns-tab{display:inline-flex;align-items:center;gap:6px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 11px;font-size:12.5px;font-weight:500;cursor:pointer;transition:.15s}
+.dns-tab:hover{border-color:var(--pri);color:var(--pri-text)}
+.dns-tab.active{background:var(--pri-bg);color:var(--pri-text);border-color:var(--pri);font-weight:600}
+.dns-dot{width:7px;height:7px;border-radius:50%;background:var(--border-strong);display:inline-block}
+.dns-dot.on{background:var(--ok)}
+.dns-pane{display:none}.dns-pane.active{display:block}
 
 .ov-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px}
 .ov-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:34px 16px;gap:8px;background:var(--surface-alt);border:1px dashed var(--border-strong);border-radius:8px}
@@ -229,7 +235,7 @@ tbody tr:hover td{background:var(--row-hover)}
       </button>
       <button data-tab="dnslogs" onclick="switchTab('dnslogs')">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-        <span>阿里云 DNS & 日志</span>
+        <span>DNS 解析 & 日志</span>
       </button>
     </nav>
     <div class="sb-foot">
@@ -298,7 +304,7 @@ tbody tr:hover td{background:var(--row-hover)}
             <span id="hdrRss" class="badge b-pri">RSS: --</span>
           </span>
           <span class="card-acts">
-            <button class="btn btn-ghost btn-sm" onclick="checkUpdate()">检查更新</button>
+            <button id="btnCheckUpdate" class="btn btn-ghost btn-sm" onclick="checkUpdate()">检查更新</button>
             <button class="btn btn-ghost btn-sm" onclick="loadHealth()">刷新</button>
           </span>
         </h3>
@@ -386,12 +392,12 @@ tbody tr:hover td{background:var(--row-hover)}
     </div>
   </section>
 
-  <!-- TAB 5: ALIYUN DNS & LOGS -->
+  <!-- TAB 5: MULTI-PROVIDER DNS & LOGS -->
   <section id="tab-dnslogs" class="tab">
     <div class="card">
-      <h3>阿里云 DNS 解析管理
+      <h3>多云 DNS 解析管理
         <span style="display:flex;gap:8px;align-items:center">
-          <select id="dnsDomainSelect" style="width:220px" onchange="loadDnsRecords()"></select>
+          <select id="dnsDomainSelect" style="width:260px" onchange="loadDnsRecords()"></select>
           <button class="btn btn-sec btn-sm" onclick="loadDnsDomains()">刷新域名</button>
           <button class="btn btn-sm" onclick="openDnsRecordModal()">+ 添加记录</button>
         </span>
@@ -404,7 +410,7 @@ tbody tr:hover td{background:var(--row-hover)}
       </div>
     </div>
     <div class="card">
-      <h3>自动 SSL 证书管理 (Let's Encrypt + 阿里云 DNS-01)
+      <h3>自动 SSL 证书管理 (Let's Encrypt + 多云 DNS-01)
         <button class="btn btn-sec btn-sm" onclick="loadCerts()">刷新证书</button>
       </h3>
       <div class="scroll-x">
@@ -436,6 +442,8 @@ tbody tr:hover td{background:var(--row-hover)}
       <div class="muted"><b>快速场景模板</b>（点击一键填充推荐参数，可再按需微调）</div>
       <div class="tpl-bar">
         <button type="button" class="tpl-btn" data-preset="https_auto" onclick="applyRulePreset('https_auto')">HTTPS 建站 (自动免费证书)</button>
+        <button type="button" class="tpl-btn" data-preset="fnos_web" onclick="applyRulePreset('fnos_web')">飞牛桌面 (5666)</button>
+        <button type="button" class="tpl-btn" data-preset="fnos_tv" onclick="applyRulePreset('fnos_tv')">飞牛影视 (8005)</button>
         <button type="button" class="tpl-btn" data-preset="http_web" onclick="applyRulePreset('http_web')">HTTP 普通建站</button>
         <button type="button" class="tpl-btn" data-preset="tcp_port" onclick="applyRulePreset('tcp_port')">单纯 TCP 端口</button>
         <button type="button" class="tpl-btn" data-preset="ssh" onclick="applyRulePreset('ssh')">Linux SSH (22)</button>
@@ -480,13 +488,14 @@ tbody tr:hover td{background:var(--row-hover)}
       <div><label>额外参数 (INI键=值, 多行)</label><textarea id="rExtra" rows="2" placeholder="bandwidth_limit = 2MB"></textarea></div>
     </div>
     <div id="rAutoCertBox" class="callout-box" style="display:none">
-      <label class="chk" style="margin-top:0"><input type="checkbox" id="rAutoCert"> <b>自动申请 SSL 证书并开启 HTTPS (Let's Encrypt + 阿里云 DNS-01)</b></label>
-      <div class="muted" style="margin:4px 0 8px">开启后将使用阿里云 DNS 自动申请免费证书，并自动配置 <code>frpc https2http</code>。你本地只需运行普通 HTTP 服务，切换节点无缝生效、到期前自动续签（HTTPS 需选「可建站」节点）。</div>
+      <label class="chk" style="margin-top:0"><input type="checkbox" id="rAutoCert"> <b>自动申请 SSL 证书并开启 HTTPS (Let's Encrypt + 多云 DNS-01)</b></label>
+      <div class="muted" style="margin:4px 0 8px">开启后将自动匹配对应 DNS 服务商（阿里云 / Cloudflare / 腾讯云 / 华为云 / DNSPod）签发免费证书，并内置 <code>https2http</code> 热加载。本地只需跑普通 HTTP 服务，切换节点无缝生效、到期自动续签（HTTPS 需选「可建站」节点）。</div>
       <div><label>Host 头重写 (可选，留空保持原访问域名)</label><input id="rHostRewrite" placeholder="例如 127.0.0.1"></div>
     </div>
     <hr style="border:none;border-top:1px solid var(--border);margin:12px 0">
-    <label class="chk"><input type="checkbox" id="rDnsEn"> <b>启用阿里云自动 DNS 解析</b></label>
+    <label class="chk"><input type="checkbox" id="rDnsEn"> <b>启用自动 DNS 解析（支持多云自动匹配）</b></label>
     <div class="row">
+      <div><label>DNS 服务商</label><select id="rDnsProvider"><option value="">自动识别 (按域名归属)</option><option value="aliyun">阿里云 DNS</option><option value="cloudflare">Cloudflare</option><option value="tencent">腾讯云 DNSPod</option><option value="huawei">华为云 DNS</option><option value="dnspod_token">DNSPod Token</option></select></div>
       <div><label>完整解析域名</label><input id="rDnsFull" placeholder="mc.example.com"></div>
       <div><label>主域名 (留空自动匹配)</label><input id="rDnsRoot" placeholder="example.com"></div>
       <div><label>记录类型</label><select id="rDnsType"><option value="auto">Auto (优先CNAME)</option><option value="cname">CNAME</option><option value="a">A (IPv4)</option><option value="aaaa">AAAA (IPv6)</option></select></div>
@@ -589,19 +598,54 @@ tbody tr:hover td{background:var(--row-hover)}
       </div>
     </div>
     <div class="cfg-sec">
-      <h4>阿里云 DNS 与自动 SSL 证书</h4>
-      <div class="row">
-        <div><label>阿里云 AccessKeyId</label><input id="cfgAliId" autocomplete="off" placeholder="RAM 子账号 AK"></div>
-        <div><label>阿里云 AccessKeySecret</label><input id="cfgAliSec" type="password" autocomplete="new-password" placeholder="RAM 子账号 SK"></div>
-        <div><label>默认 DNS TTL (秒)</label><input id="cfgAliTtl" type="number"></div>
+      <h4>多云 DNS 服务商与自动 SSL 证书（可同时配置多家，按域名自动路由）</h4>
+      <div class="dns-tab-bar">
+        <button type="button" class="dns-tab active" data-dp="aliyun" onclick="switchDnsCfgTab('aliyun')"><i id="dot-aliyun" class="dns-dot"></i>阿里云</button>
+        <button type="button" class="dns-tab" data-dp="cloudflare" onclick="switchDnsCfgTab('cloudflare')"><i id="dot-cloudflare" class="dns-dot"></i>Cloudflare</button>
+        <button type="button" class="dns-tab" data-dp="tencent" onclick="switchDnsCfgTab('tencent')"><i id="dot-tencent" class="dns-dot"></i>腾讯云</button>
+        <button type="button" class="dns-tab" data-dp="huawei" onclick="switchDnsCfgTab('huawei')"><i id="dot-huawei" class="dns-dot"></i>华为云</button>
+        <button type="button" class="dns-tab" data-dp="dnspod_token" onclick="switchDnsCfgTab('dnspod_token')"><i id="dot-dnspod_token" class="dns-dot"></i>DNSPod Token</button>
       </div>
-      <div class="row">
+      <div id="dp-aliyun" class="dns-pane active">
+        <div class="row">
+          <div><label>阿里云 AccessKeyId</label><input id="cfgAliId" autocomplete="off" placeholder="RAM 子账号 AK (需 AliyunDNSFullAccess)"></div>
+          <div><label>阿里云 AccessKeySecret</label><input id="cfgAliSec" type="password" autocomplete="new-password" placeholder="RAM 子账号 SK"></div>
+        </div>
+      </div>
+      <div id="dp-cloudflare" class="dns-pane">
+        <div class="row">
+          <div style="flex:1.4"><label>Cloudflare API Token (推荐，需 Zone.DNS 编辑权限)</label><input id="cfgCfToken" type="password" autocomplete="new-password" placeholder="API Token (填此项则无需下方 Global Key)"></div>
+          <div><label>账号邮箱 (仅 Global Key 方式填)</label><input id="cfgCfEmail" autocomplete="off" placeholder="可选 you@example.com"></div>
+          <div><label>Global API Key (可选)</label><input id="cfgCfKey" type="password" autocomplete="new-password" placeholder="可选"></div>
+        </div>
+      </div>
+      <div id="dp-tencent" class="dns-pane">
+        <div class="row">
+          <div><label>腾讯云 SecretId (CAM API 密钥)</label><input id="cfgTcId" autocomplete="off" placeholder="AKID..."></div>
+          <div><label>腾讯云 SecretKey</label><input id="cfgTcSec" type="password" autocomplete="new-password" placeholder="SecretKey"></div>
+        </div>
+      </div>
+      <div id="dp-huawei" class="dns-pane">
+        <div class="row">
+          <div><label>华为云 Access Key (AK)</label><input id="cfgHwAk" autocomplete="off" placeholder="访问密钥 AK"></div>
+          <div><label>华为云 Secret Access Key (SK)</label><input id="cfgHwSk" type="password" autocomplete="new-password" placeholder="私有访问密钥 SK"></div>
+          <div><label>区域 / Endpoint (留空默认全局公网)</label><input id="cfgHwRegion" autocomplete="off" placeholder="可选，如 cn-north-4"></div>
+        </div>
+      </div>
+      <div id="dp-dnspod_token" class="dns-pane">
+        <div class="row">
+          <div><label>DNSPod Token ID (传统 dnsapi.cn 密钥)</label><input id="cfgDpId" autocomplete="off" placeholder="数字 ID，如 123456"></div>
+          <div><label>DNSPod Token</label><input id="cfgDpTok" type="password" autocomplete="new-password" placeholder="32 位 Token 密钥"></div>
+        </div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <div><label>默认 DNS TTL (秒)</label><input id="cfgAliTtl" type="number"></div>
         <div><label>ACME 联系邮箱 (可选，用于到期提醒)</label><input id="cfgAcmeEmail" placeholder="you@example.com"></div>
         <div><label>ACME CA 环境 (Let's Encrypt)</label><select id="cfgAcmeEnv"><option value="production">正式环境 (Production · 浏览器受信任)</option><option value="staging">测试环境 (Staging · 调试不限流)</option></select></div>
         <div><label>证书提前续签天数</label><input id="cfgAcmeRenewDays" type="number" min="1" max="60"></div>
       </div>
     </div>
-    <div class="cfg-sec">
+    <div id="cfgUpdateSec" class="cfg-sec">
       <h4>GitHub 自动更新 (Releases)</h4>
       <div class="row">
         <div><label>GitHub 更新仓库 (owner/repo)</label><input id="cfgUpdRepo" placeholder="例如 innboom/chmlfrp-lite"></div>
@@ -639,7 +683,7 @@ tbody tr:hover td{background:var(--row-hover)}
     </div>
     </div>
     <div class="modal-ft">
-      <button class="btn btn-sec" onclick="testAliyun()">测试阿里云凭据</button>
+      <button class="btn btn-sec" onclick="testDnsProvider()">测试当前 DNS 凭据</button>
       <button class="btn btn-sec" onclick="testWebhook()">测试 Webhook</button>
       <button class="btn btn-sec" onclick="closeModal('configModal')">取消</button>
       <button class="btn" onclick="saveConfig()">保存配置</button>
@@ -752,11 +796,16 @@ function toast(msg, isErr=false){
   clearTimeout(window._tt);
   window._tt = setTimeout(()=> el.style.display='none', 3500);
 }
+const BASE_PREFIX = (function(){
+  const m = location.pathname.match(/^(\/app\/[^/]+)/);
+  return m ? m[1] : '';
+})();
 async function api(path, opts={}){
   const headers = Object.assign({'Content-Type':'application/json'}, opts.headers||{});
   const tok = localStorage.getItem(authKey);
   if(tok) headers['X-Auth-Token'] = tok;
-  const r = await fetch(path, Object.assign({}, opts, {headers}));
+  const reqUrl = (BASE_PREFIX && path.startsWith('/')) ? (BASE_PREFIX + path) : path;
+  const r = await fetch(reqUrl, Object.assign({}, opts, {headers}));
   const txt = await r.text();
   let j = null;
   try{ j = JSON.parse(txt); }catch(_e){}
@@ -771,7 +820,7 @@ async function api(path, opts={}){
   }
   return j.data;
 }
-const PAGE_TITLES = {overview:'概览', nodes:'节点中心', tunnels:'远端隧道', dnslogs:'阿里云 DNS & 日志'};
+const PAGE_TITLES = {overview:'概览', nodes:'节点中心', tunnels:'远端隧道', dnslogs:'DNS 解析 & 日志'};
 function switchTab(id){
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active', b.dataset.tab===id));
   document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active', t.id==='tab-'+id));
@@ -806,6 +855,11 @@ async function loadHealth(){
     document.getElementById('btnLockAuth').style.display = h.has_web_password ? 'inline-flex' : 'none';
     document.getElementById('hdrRss').textContent = h.rss_kb ? `RSS: ${(h.rss_kb/1024).toFixed(1)} MB` : 'RSS: --';
     const fr = h.frpc;
+    const isFnos = !!h.fnos_mode;
+    const updBtn = document.getElementById('btnCheckUpdate');
+    if(updBtn) updBtn.style.display = isFnos ? 'none' : '';
+    const updSec = document.getElementById('cfgUpdateSec');
+    if(updSec) updSec.style.display = isFnos ? 'none' : '';
     const hf = document.getElementById('hdrFrpc');
     hf.textContent = fr.found ? `frpc: ${fr.version||'已就绪'}` : 'frpc: 未找到';
     hf.className = 'badge ' + (fr.found ? 'b-ok' : 'b-err');
@@ -816,7 +870,7 @@ async function loadHealth(){
       <div class="stat-kv"><span>内存占用 (RSS)</span><b>${h.rss_kb ? (h.rss_kb/1024).toFixed(2)+' MB' : '仅 Linux/macOS 统计'}</b></div>
       <div class="stat-kv"><span>frpc 路径</span><b>${esc(fr.resolved_path)} (${fr.found ? '正常' : '缺失'})</b></div>
       <div class="stat-kv"><span>ChmlFrp 授权</span><b>${h.has_api_auth ? `<span class="txt-ok">已授权</span> · ${h.has_chmlfrp_token ? 'token 正常' : '<span class="txt-warn">缺 token</span>'}` : '<span class="txt-err">未授权</span>'}</b></div>
-      <div class="stat-kv"><span>阿里云凭据</span><b>${h.has_aliyun_key ? '已配置' : '未配置'}</b></div>
+      <div class="stat-kv"><span>DNS 服务商</span><b>${(h.dns_providers_configured && h.dns_providers_configured.length) ? `<span class="txt-ok">${esc(h.dns_providers_configured.join(' / '))}</span>` : (h.has_aliyun_key ? '<span class="txt-ok">阿里云</span>' : '未配置')}</b></div>
       <div class="stat-kv"><span>本地 SSL 证书</span><b>${h.cert_count ?? 0} 张</b></div>
       <div class="stat-kv"><span>Webhook 通知</span><b>${h.has_webhook ? '<span class="txt-ok">已启用</span>' : '未启用'}</b></div>
     `;
@@ -825,6 +879,18 @@ async function loadHealth(){
     if(e.status !== 401) toast(e.message,true);
     return false;
   }
+}
+
+let activeDnsCfgTab = 'aliyun';
+const DNS_PROVIDER_NAMES = {aliyun:'阿里云', cloudflare:'Cloudflare', tencent:'腾讯云', huawei:'华为云', dnspod_token:'DNSPod Token'};
+function switchDnsCfgTab(dp){
+  activeDnsCfgTab = dp;
+  document.querySelectorAll('.dns-tab').forEach(b=>b.classList.toggle('active', b.dataset.dp===dp));
+  document.querySelectorAll('.dns-pane').forEach(p=>p.classList.toggle('active', p.id==='dp-'+dp));
+}
+function setDnsDot(dp, on){
+  const el = document.getElementById('dot-'+dp);
+  if(el) el.classList.toggle('on', !!on);
 }
 
 async function loadConfig(){
@@ -840,6 +906,22 @@ async function loadConfig(){
     document.getElementById('cfgAliId').value = c.aliyun_access_key_id_masked;
     document.getElementById('cfgAliSec').value = c.aliyun_access_key_secret_set ? '****' : '';
     document.getElementById('cfgAliTtl').value = c.aliyun_default_ttl;
+    const dp = c.dns_providers || {};
+    document.getElementById('cfgCfToken').value = dp.cloudflare?.api_token_masked || '';
+    document.getElementById('cfgCfEmail').value = dp.cloudflare?.email || '';
+    document.getElementById('cfgCfKey').value = dp.cloudflare?.global_api_key_set ? '****' : '';
+    document.getElementById('cfgTcId').value = dp.tencent?.secret_id_masked || '';
+    document.getElementById('cfgTcSec').value = dp.tencent?.secret_key_set ? '****' : '';
+    document.getElementById('cfgHwAk').value = dp.huawei?.access_key_masked || '';
+    document.getElementById('cfgHwSk').value = dp.huawei?.secret_key_set ? '****' : '';
+    document.getElementById('cfgHwRegion').value = dp.huawei?.region || '';
+    document.getElementById('cfgDpId').value = dp.dnspod_token?.token_id_masked || '';
+    document.getElementById('cfgDpTok').value = dp.dnspod_token?.token_set ? '****' : '';
+    setDnsDot('aliyun', !!(c.aliyun_access_key_id_masked && c.aliyun_access_key_secret_set));
+    setDnsDot('cloudflare', !!dp.cloudflare?.configured);
+    setDnsDot('tencent', !!dp.tencent?.configured);
+    setDnsDot('huawei', !!dp.huawei?.configured);
+    setDnsDot('dnspod_token', !!dp.dnspod_token?.configured);
     document.getElementById('cfgAcmeEmail').value = c.acme?.email || '';
     document.getElementById('cfgAcmeEnv').value = c.acme?.environment || 'production';
     document.getElementById('cfgAcmeRenewDays').value = c.acme?.renew_before_days ?? 30;
@@ -947,6 +1029,26 @@ async function saveConfig(){
         access_key_id: document.getElementById('cfgAliId').value,
         access_key_secret: document.getElementById('cfgAliSec').value,
         default_ttl: Number(document.getElementById('cfgAliTtl').value),
+      },
+      dns_providers:{
+        cloudflare:{
+          api_token: document.getElementById('cfgCfToken').value,
+          email: document.getElementById('cfgCfEmail').value,
+          global_api_key: document.getElementById('cfgCfKey').value,
+        },
+        tencent:{
+          secret_id: document.getElementById('cfgTcId').value,
+          secret_key: document.getElementById('cfgTcSec').value,
+        },
+        huawei:{
+          access_key: document.getElementById('cfgHwAk').value,
+          secret_key: document.getElementById('cfgHwSk').value,
+          region: document.getElementById('cfgHwRegion').value,
+        },
+        dnspod_token:{
+          token_id: document.getElementById('cfgDpId').value,
+          token: document.getElementById('cfgDpTok').value,
+        },
       },
       acme:{
         email: document.getElementById('cfgAcmeEmail').value.trim(),
@@ -1089,11 +1191,14 @@ async function logoutOAuth(){
   }catch(e){ toast(e.message, true); }
 }
 
-async function testAliyun(){
+async function testDnsProvider(){
+  const label = DNS_PROVIDER_NAMES[activeDnsCfgTab] || activeDnsCfgTab;
   try{
-    const d = await api('/api/dns/domains');
-    toast(`阿里云凭据有效，共 ${d.length} 个域名`);
-  }catch(e){ toast(e.message,true); }
+    const d = await api('/api/dns/domains?provider='+encodeURIComponent(activeDnsCfgTab));
+    toast(`[${label}] 凭据有效，共获取到 ${d.length} 个主域名`);
+  }catch(e){
+    toast(`[${label}] ${e.message}（若刚修改密钥请先点击「保存配置」）`, true);
+  }
 }
 async function testWebhook(){
   try{
@@ -1120,7 +1225,7 @@ async function refreshNodes(){
     if(!hasApiAuth){
       toast('尚未完成 OAuth2 授权登录，请先在「概览」点击「网页一键授权登录」', true);
     }else if(pinged===0){
-      toast('测速未获取到延迟，请检查授权是否有效或查看「阿里云 DNS & 日志」', true);
+      toast('测速未获取到延迟，请检查授权是否有效或查看「DNS 解析 & 日志」', true);
     }else{
       toast(`节点测速完成，已测得 ${pinged} 个节点延迟`);
     }
@@ -1352,7 +1457,7 @@ function renderRules(){
   renderOverviewTunnels();
 }
 async function renewRuleCert(id){
-  toast('正在通过阿里云 DNS-01 申请/续签 Let\'s Encrypt 证书，约需 20-40 秒，请勿重复点击...');
+  toast('正在通过 DNS-01 申请/续签 Let\'s Encrypt 证书，约需 20-40 秒，请勿重复点击...');
   try{
     const info = await api(`/api/rules/${id}/cert/renew?force=true`, {method:'POST'});
     toast(`SSL 证书签发成功！有效期剩余 ${info.days_remaining} 天`);
@@ -1385,7 +1490,27 @@ const RULE_PRESETS = {
     defense: false, ipv6: false, quic: false, delFirst: false,
     autoCert: true, dnsEn: true, dnsType: 'auto', srvEn: false, srvPrefix: '_service._tcp',
     focus: 'rBandDomain',
-    hint: '已套用【HTTPS 建站 + 自动免费证书】：只需填写「绑定域名」和「本地 HTTP 端口」（已默认开启自动证书与阿里云 DNS，并优先免备案海外/香港可建站节点；若域名已备案可改「仅国内」）。'
+    hint: '已套用【HTTPS 建站 + 自动免费证书】：只需填写「绑定域名」和「本地 HTTP 端口」（已默认开启自动证书与自动 DNS 解析，并优先免备案海外/香港可建站节点；若域名已备案可改「仅国内」）。'
+  },
+  fnos_web: {
+    name: 'fnos_desktop', port_type: 'https', protocol: 'tcp',
+    local_ip: '127.0.0.1', local_port: 5666, remote_port: '',
+    region: 'overseas_only', enabled: true, exWhite: true,
+    enc: false, comp: false, forceHttps: false, forceTls: false,
+    defense: false, ipv6: false, quic: false, delFirst: false,
+    autoCert: true, dnsEn: true, dnsType: 'auto', srvEn: false, srvPrefix: '_service._tcp',
+    focus: 'rBandDomain',
+    hint: '已套用【飞牛 fnOS 桌面 (5666 端口 + 自动 HTTPS 证书)】：只需填写你的「绑定域名」（若域名已在国内备案并过白，可将地区偏好改为「仅国内」获得更快访问速度）。'
+  },
+  fnos_tv: {
+    name: 'fnos_tv', port_type: 'https', protocol: 'tcp',
+    local_ip: '127.0.0.1', local_port: 8005, remote_port: '',
+    region: 'overseas_only', enabled: true, exWhite: true,
+    enc: false, comp: false, forceHttps: false, forceTls: false,
+    defense: false, ipv6: false, quic: false, delFirst: false,
+    autoCert: true, dnsEn: true, dnsType: 'auto', srvEn: false, srvPrefix: '_service._tcp',
+    focus: 'rBandDomain',
+    hint: '已套用【飞牛影视 (8005 端口 + 自动 HTTPS 证书)】：只需填写你的「绑定域名」（若域名已备案并过白，推荐将地区偏好改为「仅国内」获得高带宽观影体验）。'
   },
   http_web: {
     name: 'web_http', port_type: 'http', protocol: 'tcp',
@@ -1395,7 +1520,7 @@ const RULE_PRESETS = {
     defense: false, ipv6: false, quic: false, delFirst: false,
     autoCert: false, dnsEn: true, dnsType: 'auto', srvEn: false, srvPrefix: '_service._tcp',
     focus: 'rBandDomain',
-    hint: '已套用【HTTP 普通建站】：只需填写「绑定域名」和「本地端口」（已默认开启阿里云 DNS 与优先免备案海外/香港可建站节点；若域名已备案可改「仅国内」）。'
+    hint: '已套用【HTTP 普通建站】：只需填写「绑定域名」和「本地端口」（已默认开启自动 DNS 解析与优先免备案海外/香港可建站节点；若域名已备案可改「仅国内」）。'
   },
   tcp_port: {
     name: 'tcp_svc', port_type: 'tcp', protocol: 'tcp',
@@ -1415,7 +1540,7 @@ const RULE_PRESETS = {
     defense: false, ipv6: false, quic: false, delFirst: false,
     autoCert: false, dnsEn: true, dnsType: 'auto', srvEn: false, srvPrefix: '_service._tcp',
     focus: 'rDnsFull',
-    hint: '已套用【Linux SSH (22 端口)】：SSH 自身已加密，不重复开隧道加密；如需用域名直连可填下方「完整解析域名」，不用域名可取消阿里云 DNS 勾选。'
+    hint: '已套用【Linux SSH (22 端口)】：SSH 自身已加密，不重复开隧道加密；如需用域名直连可填下方「完整解析域名」，不用域名可取消自动 DNS 勾选。'
   },
   rdp: {
     name: 'rdp', port_type: 'tcp', protocol: 'tcp',
@@ -1425,7 +1550,7 @@ const RULE_PRESETS = {
     defense: false, ipv6: false, quic: false, delFirst: false,
     autoCert: false, dnsEn: true, dnsType: 'auto', srvEn: false, srvPrefix: '_service._tcp',
     focus: 'rDnsFull',
-    hint: '已套用【远程桌面 RDP (3389 端口)】：优选国内低延迟节点；如需域名固定地址连接请填写「完整解析域名」，不用域名可取消阿里云 DNS。'
+    hint: '已套用【远程桌面 RDP (3389 端口)】：优选国内低延迟节点；如需域名固定地址连接请填写「完整解析域名」，不用域名可取消自动 DNS。'
   },
   mc_game: {
     name: 'mc', port_type: 'tcp', protocol: 'tcp',
@@ -1435,7 +1560,7 @@ const RULE_PRESETS = {
     defense: false, ipv6: false, quic: false, delFirst: false,
     autoCert: false, dnsEn: true, dnsType: 'auto', srvEn: true, srvPrefix: '_minecraft._tcp',
     focus: 'rDnsFull',
-    hint: '已套用【游戏联机 (MC + SRV)】：已开启阿里云 DNS 与 _minecraft._tcp SRV 记录，玩家无需输入外网端口号即可直接用域名连接！'
+    hint: '已套用【游戏联机 (MC + SRV)】：已开启自动 DNS 与 _minecraft._tcp SRV 记录，玩家无需输入外网端口号即可直接用域名连接！'
   },
   udp_port: {
     name: 'udp_svc', port_type: 'udp', protocol: 'tcp',
@@ -1483,6 +1608,7 @@ function applyRulePreset(key){
   document.getElementById('rDelFirst').checked = p.delFirst;
   document.getElementById('rAutoCert').checked = p.autoCert;
   document.getElementById('rDnsEn').checked = p.dnsEn;
+  document.getElementById('rDnsProvider').value = '';
   document.getElementById('rDnsType').value = p.dnsType;
   document.getElementById('rSrvEn').checked = p.srvEn;
   document.getElementById('rSrvPrefix').value = p.srvPrefix;
@@ -1541,6 +1667,7 @@ function openRuleModal(id){
   document.getElementById('rAutoCert').checked = item?.tls?.auto_cert || false;
   document.getElementById('rHostRewrite').value = item?.tls?.host_header_rewrite || '';
   document.getElementById('rDnsEn').checked = item?item.dns.enabled:false;
+  document.getElementById('rDnsProvider').value = item?.dns?.provider||'';
   document.getElementById('rDnsFull').value = item?.dns?.full_domain||'';
   document.getElementById('rDnsRoot').value = item?.dns?.root_domain||'';
   document.getElementById('rDnsType').value = item?.dns?.record_type||'auto';
@@ -1585,6 +1712,7 @@ async function saveRule(){
     },
     dns:{
       enabled: document.getElementById('rDnsEn').checked,
+      provider: document.getElementById('rDnsProvider').value || null,
       full_domain: document.getElementById('rDnsFull').value.trim(),
       root_domain: root||null,
       record_type: document.getElementById('rDnsType').value,
@@ -1647,40 +1775,57 @@ async function submitManualTunnel(){
 async function delTun(id){ try{ await api('/api/tunnels/'+id,{method:'DELETE'}); toast('已删除'); loadTunnels(); }catch(e){ toast(e.message,true); } }
 async function offlineTun(name){ try{ await api('/api/tunnels/'+encodeURIComponent(name)+'/offline',{method:'POST'}); toast('已下线'); loadTunnels(); }catch(e){ toast(e.message,true); } }
 
+function parseSelectedDomain(){
+  const raw = document.getElementById('dnsDomainSelect').value || '';
+  const idx = raw.indexOf('|');
+  if(idx > 0) return { provider: raw.slice(0, idx), domain: raw.slice(idx + 1) };
+  return { provider: '', domain: raw };
+}
 async function loadDnsDomains(){
   try{
     const list = await api('/api/dns/domains');
     const sel = document.getElementById('dnsDomainSelect');
-    sel.innerHTML = list.map(d=>`<option value="${esc(d.DomainName)}">${esc(d.DomainName)} (${d.RecordCount})</option>`).join('');
+    sel.innerHTML = list.map(d=>{
+      const prov = d.provider || 'aliyun';
+      const plabel = d.provider_label || DNS_PROVIDER_NAMES[prov] || prov;
+      const cnt = d.RecordCount ? ` (${d.RecordCount})` : '';
+      return `<option value="${esc(prov+'|'+d.DomainName)}">[${esc(plabel)}] ${esc(d.DomainName)}${cnt}</option>`;
+    }).join('');
     if(list.length) loadDnsRecords();
+    else document.getElementById('dnsBody').innerHTML = '<tr><td colspan="6" class="muted">当前账户下暂无域名</td></tr>';
   }catch(e){ document.getElementById('dnsBody').innerHTML = `<tr><td colspan="6" class="muted">${esc(e.message)}</td></tr>`; }
 }
 async function loadDnsRecords(){
-  const dom = document.getElementById('dnsDomainSelect').value;
-  if(!dom) return;
+  const { provider, domain } = parseSelectedDomain();
+  if(!domain) return;
   try{
-    const list = await api('/api/dns/records?domain='+encodeURIComponent(dom));
+    const qs = 'domain='+encodeURIComponent(domain)+(provider ? '&provider='+encodeURIComponent(provider) : '');
+    const list = await api('/api/dns/records?'+qs);
     document.getElementById('dnsBody').innerHTML = list.map(r=>{
       const tp = String(r.Type||'').toUpperCase();
       const tc = (tp==='CNAME'||tp==='SRV') ? 'b-pri' : ((tp==='A'||tp==='AAAA') ? 'b-link' : '');
-      const stOk = String(r.Status||'').toUpperCase() === 'ENABLE';
+      const stUp = String(r.Status||'').toUpperCase();
+      const stOk = stUp === 'ENABLE' || stUp === 'ACTIVE' || stUp === 'PROXIED';
+      const ttlTxt = (r.TTL === 1 && r.provider === 'cloudflare') ? 'Auto' : r.TTL;
       return `<tr>
         <td class="mono"><b>${esc(r.RR)}</b></td>
         <td><span class="badge ${tc}">${esc(tp)}</span></td>
         <td class="mono">${esc(r.Value)}</td>
-        <td>${r.TTL}</td>
+        <td>${ttlTxt}</td>
         <td><span class="badge ${stOk?'b-ok':''}">${esc(r.Status)}</span></td>
         <td><button class="btn btn-err btn-sm" onclick="delDnsRec('${esc(r.RecordId)}')">删除</button></td>
       </tr>`;
-    }).join('');
+    }).join('') || '<tr><td colspan="6" class="muted">该域名下暂无解析记录</td></tr>';
   }catch(e){ toast(e.message,true); }
 }
 function openDnsRecordModal(){ document.getElementById('dnsModal').classList.add('open'); }
 async function submitDnsRecord(){
-  const dom = document.getElementById('dnsDomainSelect').value;
+  const { provider, domain } = parseSelectedDomain();
+  if(!domain){ toast('请先选择一个域名', true); return; }
   try{
     await api('/api/dns/records',{method:'POST',body:JSON.stringify({
-      domain: dom, rr: document.getElementById('dRr').value.trim(),
+      domain, provider: provider || null,
+      rr: document.getElementById('dRr').value.trim(),
       record_type: document.getElementById('dType').value,
       value: document.getElementById('dVal').value.trim(),
       ttl: Number(document.getElementById('dTtl').value)
@@ -1688,7 +1833,7 @@ async function submitDnsRecord(){
     closeModal('dnsModal'); toast('记录已添加'); loadDnsRecords();
   }catch(e){ toast(e.message,true); }
 }
-async function delDnsRec(id){ try{ await api('/api/dns/records/'+id,{method:'DELETE'}); toast('已删除'); loadDnsRecords(); }catch(e){ toast(e.message,true); } }
+async function delDnsRec(id){ try{ await api('/api/dns/records/'+encodeURIComponent(id),{method:'DELETE'}); toast('已删除'); loadDnsRecords(); }catch(e){ toast(e.message,true); } }
 
 async function loadCerts(){
   try{

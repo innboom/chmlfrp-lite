@@ -1,10 +1,10 @@
 use crate::acme::CertManager;
-use crate::aliyun_dns::AliyunDnsClient;
 use crate::chmlfrp::{ensure_api_auth, ChmlFrpClient, CreateTunnelRequest, UpdateTunnelRequest};
 use crate::config::{
     generate_short_id, mask_secret, mask_webhook_url, AcmeConfig, AliyunConfig, ConfigFormat,
-    ConfigStore, ManagedRule, MonitorConfig, PortType,
+    ConfigStore, DnsProviderKind, ManagedRule, MonitorConfig, PortType,
 };
+use crate::dns_providers::DnsDispatcher;
 use crate::frpc::detect_frpc;
 use crate::logging::LogBuffer;
 use crate::node_monitor::NodeMonitor;
@@ -50,6 +50,7 @@ pub struct AppState {
     pub logs: LogBuffer,
     pub started_at: Instant,
     pub device_auth: Arc<RwLock<Option<DeviceAuthSession>>>,
+    pub fnos_mode: bool,
 }
 
 pub fn build_router(state: AppState) -> Router {
@@ -91,12 +92,70 @@ pub fn build_router(state: AppState) -> Router {
         .route("/logs", get(get_logs))
         .layer(middleware::from_fn_with_state(state.clone(), auth_middleware));
 
-    Router::new()
-        .route("/", get(serve_index))
+    let sub_routes = Router::new()
         .route("/favicon.svg", get(serve_favicon))
         .route("/favicon.ico", get(serve_favicon))
-        .nest("/api", api_routes)
+        .nest("/api", api_routes);
+
+    Router::new()
+        .route("/__fnos_ready", get(get_fnos_ready))
+        .route("/", get(serve_index))
+        .merge(sub_routes.clone())
+        .route("/app/chmlfrp-lite", get(serve_index))
+        .route("/app/chmlfrp-lite/", get(serve_index))
+        .nest("/app/chmlfrp-lite", sub_routes)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            fnos_gateway_guard,
+        ))
         .with_state(state)
+}
+
+async fn get_fnos_ready() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "ok": true, "ready": true }))
+}
+
+async fn fnos_gateway_guard(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    req: Request<Body>,
+    next: Next,
+) -> Response {
+    if !state.fnos_mode || req.uri().path() == "/__fnos_ready" {
+        return next.run(req).await;
+    }
+
+    let is_admin = headers
+        .get("x-trim-isadmin")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+
+    if !is_admin {
+        if req.uri().path().contains("/api/") {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "ok": false,
+                    "error": "仅限飞牛 fnOS 系统管理员访问 ChmlFrp Lite 控制面板"
+                })),
+            )
+                .into_response();
+        }
+        return (
+            StatusCode::FORBIDDEN,
+            Html(
+                "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>无访问权限</title></head>\
+                 <body style='font-family:system-ui,sans-serif;padding:48px 20px;text-align:center;color:#344054'>\
+                 <h3 style='margin:0 0 8px'>403 · 无访问权限</h3>\
+                 <p style='margin:0;color:#667085'>ChmlFrp Lite 涉及内网端口映射管理，仅限飞牛 fnOS 管理员账户打开。</p>\
+                 </body></html>",
+            ),
+        )
+            .into_response();
+    }
+
+    next.run(req).await
 }
 
 async fn serve_index() -> Html<&'static str> {
@@ -172,6 +231,11 @@ async fn get_health(State(state): State<AppState>) -> ApiResult {
     } else {
         None
     };
+    let dns_providers_configured: Vec<&'static str> = cfg
+        .configured_dns_providers()
+        .into_iter()
+        .map(|k| k.label())
+        .collect();
     ok_json(serde_json::json!({
         "status": "ok",
         "version": APP_VERSION,
@@ -182,8 +246,11 @@ async fn get_health(State(state): State<AppState>) -> ApiResult {
         "has_chmlfrp_token": !cfg.chmlfrp_token.trim().is_empty(),
         "oauth_expires_in_secs": oauth_expires_in_secs,
         "has_aliyun_key": !cfg.aliyun.access_key_id.trim().is_empty() && !cfg.aliyun.access_key_secret.trim().is_empty(),
+        "has_dns_provider": !dns_providers_configured.is_empty(),
+        "dns_providers_configured": dns_providers_configured,
         "has_webhook": cfg.webhook.enabled && !cfg.webhook.url.trim().is_empty(),
         "has_web_password": cfg.web_password.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false),
+        "fnos_mode": state.fnos_mode,
         "cert_count": cert_count,
         "update": update,
         "last_node_refresh_age_secs": state.monitor.last_refresh_age_secs().await,
@@ -204,10 +271,49 @@ struct ConfigView {
     aliyun_access_key_id_masked: String,
     aliyun_access_key_secret_set: bool,
     aliyun_default_ttl: u32,
+    dns_providers: DnsProvidersView,
     acme: AcmeConfig,
     update: UpdateConfigView,
     webhook: WebhookConfigView,
     monitor: MonitorConfig,
+}
+
+#[derive(Serialize)]
+struct DnsProvidersView {
+    cloudflare: CloudflareDnsView,
+    tencent: TencentDnsView,
+    huawei: HuaweiDnsView,
+    dnspod_token: DnspodTokenView,
+}
+
+#[derive(Serialize)]
+struct CloudflareDnsView {
+    configured: bool,
+    api_token_masked: String,
+    email: String,
+    global_api_key_set: bool,
+}
+
+#[derive(Serialize)]
+struct TencentDnsView {
+    configured: bool,
+    secret_id_masked: String,
+    secret_key_set: bool,
+}
+
+#[derive(Serialize)]
+struct HuaweiDnsView {
+    configured: bool,
+    access_key_masked: String,
+    secret_key_set: bool,
+    region: String,
+}
+
+#[derive(Serialize)]
+struct DnspodTokenView {
+    configured: bool,
+    token_id_masked: String,
+    token_set: bool,
 }
 
 #[derive(Serialize)]
@@ -247,6 +353,30 @@ async fn get_config(State(state): State<AppState>) -> ApiResult {
         aliyun_access_key_id_masked: mask_secret(&cfg.aliyun.access_key_id),
         aliyun_access_key_secret_set: !cfg.aliyun.access_key_secret.trim().is_empty(),
         aliyun_default_ttl: cfg.aliyun.default_ttl,
+        dns_providers: DnsProvidersView {
+            cloudflare: CloudflareDnsView {
+                configured: cfg.dns_providers.cloudflare.is_configured(),
+                api_token_masked: mask_secret(&cfg.dns_providers.cloudflare.api_token),
+                email: cfg.dns_providers.cloudflare.email.clone(),
+                global_api_key_set: !cfg.dns_providers.cloudflare.global_api_key.trim().is_empty(),
+            },
+            tencent: TencentDnsView {
+                configured: cfg.dns_providers.tencent.is_configured(),
+                secret_id_masked: mask_secret(&cfg.dns_providers.tencent.secret_id),
+                secret_key_set: !cfg.dns_providers.tencent.secret_key.trim().is_empty(),
+            },
+            huawei: HuaweiDnsView {
+                configured: cfg.dns_providers.huawei.is_configured(),
+                access_key_masked: mask_secret(&cfg.dns_providers.huawei.access_key),
+                secret_key_set: !cfg.dns_providers.huawei.secret_key.trim().is_empty(),
+                region: cfg.dns_providers.huawei.region.clone(),
+            },
+            dnspod_token: DnspodTokenView {
+                configured: cfg.dns_providers.dnspod_token.is_configured(),
+                token_id_masked: mask_secret(&cfg.dns_providers.dnspod_token.token_id),
+                token_set: !cfg.dns_providers.dnspod_token.token.trim().is_empty(),
+            },
+        },
         acme: cfg.acme,
         update: UpdateConfigView {
             github_repo: cfg.update.github_repo,
@@ -278,6 +408,7 @@ struct UpdateConfigInput {
     frpc_gogc: Option<u32>,
     frpc_gomemlimit: Option<String>,
     aliyun: Option<AliyunPatch>,
+    dns_providers: Option<DnsProvidersPatch>,
     acme: Option<AcmeConfig>,
     update: Option<UpdatePatch>,
     webhook: Option<WebhookPatch>,
@@ -308,6 +439,40 @@ struct AliyunPatch {
     access_key_id: Option<String>,
     access_key_secret: Option<String>,
     default_ttl: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct DnsProvidersPatch {
+    cloudflare: Option<CloudflareDnsPatch>,
+    tencent: Option<TencentDnsPatch>,
+    huawei: Option<HuaweiDnsPatch>,
+    dnspod_token: Option<DnspodTokenPatch>,
+}
+
+#[derive(Deserialize)]
+struct CloudflareDnsPatch {
+    api_token: Option<String>,
+    email: Option<String>,
+    global_api_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TencentDnsPatch {
+    secret_id: Option<String>,
+    secret_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct HuaweiDnsPatch {
+    access_key: Option<String>,
+    secret_key: Option<String>,
+    region: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DnspodTokenPatch {
+    token_id: Option<String>,
+    token: Option<String>,
 }
 
 async fn put_config(
@@ -363,17 +528,90 @@ async fn put_config(
                 };
                 if let Some(id) = a.access_key_id {
                     let t = id.trim();
-                    if !t.is_empty() && !t.contains("****") {
+                    if !t.contains("****") {
                         next.access_key_id = t.to_string();
                     }
                 }
                 if let Some(sec) = a.access_key_secret {
                     let t = sec.trim();
-                    if !t.is_empty() && t != "****" {
+                    if t != "****" && (!t.is_empty() || next.access_key_id.is_empty()) {
                         next.access_key_secret = t.to_string();
                     }
                 }
                 cfg.aliyun = next;
+            }
+            if let Some(dp) = input.dns_providers {
+                if let Some(cf) = dp.cloudflare {
+                    if let Some(tok) = cf.api_token {
+                        let t = tok.trim();
+                        if !t.contains("****") {
+                            cfg.dns_providers.cloudflare.api_token = t.to_string();
+                        }
+                    }
+                    if let Some(em) = cf.email {
+                        cfg.dns_providers.cloudflare.email = em.trim().to_string();
+                    }
+                    if let Some(key) = cf.global_api_key {
+                        let t = key.trim();
+                        if t != "****"
+                            && (!t.is_empty() || cfg.dns_providers.cloudflare.email.is_empty())
+                        {
+                            cfg.dns_providers.cloudflare.global_api_key = t.to_string();
+                        }
+                    }
+                }
+                if let Some(tc) = dp.tencent {
+                    if let Some(id) = tc.secret_id {
+                        let t = id.trim();
+                        if !t.contains("****") {
+                            cfg.dns_providers.tencent.secret_id = t.to_string();
+                        }
+                    }
+                    if let Some(sec) = tc.secret_key {
+                        let t = sec.trim();
+                        if t != "****"
+                            && (!t.is_empty() || cfg.dns_providers.tencent.secret_id.is_empty())
+                        {
+                            cfg.dns_providers.tencent.secret_key = t.to_string();
+                        }
+                    }
+                }
+                if let Some(hw) = dp.huawei {
+                    if let Some(ak) = hw.access_key {
+                        let t = ak.trim();
+                        if !t.contains("****") {
+                            cfg.dns_providers.huawei.access_key = t.to_string();
+                        }
+                    }
+                    if let Some(sk) = hw.secret_key {
+                        let t = sk.trim();
+                        if t != "****"
+                            && (!t.is_empty() || cfg.dns_providers.huawei.access_key.is_empty())
+                        {
+                            cfg.dns_providers.huawei.secret_key = t.to_string();
+                        }
+                    }
+                    if let Some(reg) = hw.region {
+                        cfg.dns_providers.huawei.region = reg.trim().to_string();
+                    }
+                }
+                if let Some(dt) = dp.dnspod_token {
+                    if let Some(id) = dt.token_id {
+                        let t = id.trim();
+                        if !t.contains("****") {
+                            cfg.dns_providers.dnspod_token.token_id = t.to_string();
+                        }
+                    }
+                    if let Some(tok) = dt.token {
+                        let t = tok.trim();
+                        if t != "****"
+                            && (!t.is_empty()
+                                || cfg.dns_providers.dnspod_token.token_id.is_empty())
+                        {
+                            cfg.dns_providers.dnspod_token.token = t.to_string();
+                        }
+                    }
+                }
             }
             if let Some(ac) = input.acme {
                 cfg.acme = AcmeConfig {
@@ -989,6 +1227,15 @@ async fn get_update_status(State(state): State<AppState>) -> ApiResult {
 }
 
 async fn post_update_check(State(state): State<AppState>) -> ApiResult {
+    if state.fnos_mode {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "ok": false,
+                "error": "飞牛 fnOS 应用版请通过飞牛「应用中心」检查与升级版本"
+            })),
+        ));
+    }
     let cfg = state.config.get().await;
     let st = state
         .updater
@@ -1007,6 +1254,15 @@ async fn post_update_apply(
     State(state): State<AppState>,
     Query(q): Query<ApplyUpdateQuery>,
 ) -> ApiResult {
+    if state.fnos_mode {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "ok": false,
+                "error": "飞牛 fnOS 应用版请通过飞牛「应用中心」升级版本"
+            })),
+        ));
+    }
     let cfg = state.config.get().await;
     let st = state
         .updater
@@ -1131,12 +1387,19 @@ async fn offline_remote_tunnel(
     ok_json(serde_json::json!({ "msg": msg }))
 }
 
-async fn get_dns_domains(State(state): State<AppState>) -> ApiResult {
+#[derive(Deserialize, Default)]
+struct DnsDomainsQuery {
+    provider: Option<DnsProviderKind>,
+}
+
+async fn get_dns_domains(
+    State(state): State<AppState>,
+    Query(q): Query<DnsDomainsQuery>,
+) -> ApiResult {
     let cfg = state.config.get().await;
-    let dns = AliyunDnsClient::new(&cfg.aliyun.access_key_id, &cfg.aliyun.access_key_secret)
-        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
+    let dns = DnsDispatcher::from_config(&cfg);
     let domains = dns
-        .describe_domains()
+        .describe_domains(q.provider)
         .await
         .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
     ok_json(domains)
@@ -1146,6 +1409,7 @@ async fn get_dns_domains(State(state): State<AppState>) -> ApiResult {
 struct DnsRecordsQuery {
     domain: String,
     rr: Option<String>,
+    provider: Option<DnsProviderKind>,
 }
 
 async fn get_dns_records(
@@ -1153,10 +1417,9 @@ async fn get_dns_records(
     Query(q): Query<DnsRecordsQuery>,
 ) -> ApiResult {
     let cfg = state.config.get().await;
-    let dns = AliyunDnsClient::new(&cfg.aliyun.access_key_id, &cfg.aliyun.access_key_secret)
-        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
+    let dns = DnsDispatcher::from_config(&cfg);
     let records = dns
-        .describe_domain_records(&q.domain, q.rr.as_deref(), None)
+        .describe_domain_records(&q.domain, q.rr.as_deref(), q.provider)
         .await
         .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
     ok_json(records)
@@ -1170,6 +1433,7 @@ struct DnsUpsertInput {
     value: String,
     ttl: Option<u32>,
     priority: Option<u16>,
+    provider: Option<DnsProviderKind>,
 }
 
 async fn create_dns_record(
@@ -1177,8 +1441,7 @@ async fn create_dns_record(
     Json(input): Json<DnsUpsertInput>,
 ) -> ApiResult {
     let cfg = state.config.get().await;
-    let dns = AliyunDnsClient::new(&cfg.aliyun.access_key_id, &cfg.aliyun.access_key_secret)
-        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
+    let dns = DnsDispatcher::from_config(&cfg);
     let ttl = input.ttl.unwrap_or(cfg.aliyun.default_ttl);
     let id = dns
         .add_domain_record(
@@ -1188,6 +1451,7 @@ async fn create_dns_record(
             &input.value,
             ttl,
             input.priority,
+            input.provider,
         )
         .await
         .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
@@ -1200,11 +1464,11 @@ async fn update_dns_record(
     Json(input): Json<DnsUpsertInput>,
 ) -> ApiResult {
     let cfg = state.config.get().await;
-    let dns = AliyunDnsClient::new(&cfg.aliyun.access_key_id, &cfg.aliyun.access_key_secret)
-        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
+    let dns = DnsDispatcher::from_config(&cfg);
     let ttl = input.ttl.unwrap_or(cfg.aliyun.default_ttl);
     dns.update_domain_record(
         &record_id,
+        &input.domain,
         &input.rr,
         &input.record_type,
         &input.value,
@@ -1221,8 +1485,7 @@ async fn delete_dns_record(
     Path(record_id): Path<String>,
 ) -> ApiResult {
     let cfg = state.config.get().await;
-    let dns = AliyunDnsClient::new(&cfg.aliyun.access_key_id, &cfg.aliyun.access_key_secret)
-        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
+    let dns = DnsDispatcher::from_config(&cfg);
     dns.delete_domain_record(&record_id)
         .await
         .map_err(|e| err_json(StatusCode::BAD_GATEWAY, e))?;
@@ -1269,4 +1532,109 @@ fn read_process_rss_kb() -> Option<u64> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::Notify;
+
+    async fn make_test_state(fnos_mode: bool) -> (AppState, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("chmlfrp_web_test_{}", generate_short_id()));
+        let cfg_path = dir.join("config.json");
+        let config = ConfigStore::load_or_init(cfg_path).await.unwrap();
+        let logs = LogBuffer::new();
+        let restart_notify = Arc::new(Notify::new());
+        let monitor = Arc::new(NodeMonitor::new(logs.clone()));
+        let certs = Arc::new(CertManager::new(config.certs_dir().to_path_buf(), logs.clone()));
+        let updater = Arc::new(SelfUpdater::new(logs.clone(), restart_notify));
+        let notifier = Arc::new(WebhookNotifier::new(config.clone(), logs.clone()));
+        let supervisor = Arc::new(Supervisor::new(
+            config.clone(),
+            monitor.clone(),
+            certs.clone(),
+            logs.clone(),
+            notifier.clone(),
+        ));
+        let state = AppState {
+            config,
+            monitor,
+            supervisor,
+            certs,
+            updater,
+            notifier,
+            logs,
+            started_at: Instant::now(),
+            device_auth: Arc::new(RwLock::new(None)),
+            fnos_mode,
+        };
+        (state, dir)
+    }
+
+    #[tokio::test]
+    async fn fnos_gateway_prefix_routing_and_admin_guard() {
+        let (state, dir) = make_test_state(true).await;
+        let router = build_router(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let http = reqwest::Client::new();
+        let base = format!("http://{}", addr);
+
+        // 1. Local readiness probe works without headers
+        let r_ready = http
+            .get(format!("{}/__fnos_ready", base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_ready.status(), StatusCode::OK);
+
+        // 2. Non-admin or missing X-Trim-Isadmin is blocked with 403
+        let r_unauth = http
+            .get(format!("{}/app/chmlfrp-lite", base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_unauth.status(), StatusCode::FORBIDDEN);
+
+        let r_non_admin_api = http
+            .get(format!("{}/app/chmlfrp-lite/api/health", base))
+            .header("X-Trim-Userid", "1001")
+            .header("X-Trim-Isadmin", "false")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_non_admin_api.status(), StatusCode::FORBIDDEN);
+
+        // 3. fnOS admin passes both /app/chmlfrp-lite (no trailing slash), /app/chmlfrp-lite/, and /app/chmlfrp-lite/api/health
+        for path in ["/app/chmlfrp-lite", "/app/chmlfrp-lite/"] {
+            let r_html = http
+                .get(format!("{}{}", base, path))
+                .header("X-Trim-Userid", "1000")
+                .header("X-Trim-Isadmin", "true")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r_html.status(), StatusCode::OK);
+            let body = r_html.text().await.unwrap();
+            assert!(body.contains("ChmlFrp Lite"));
+        }
+
+        let r_api = http
+            .get(format!("{}/app/chmlfrp-lite/api/health", base))
+            .header("X-Trim-Userid", "1000")
+            .header("X-Trim-Isadmin", "true")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_api.status(), StatusCode::OK);
+        let j: serde_json::Value = r_api.json().await.unwrap();
+        assert_eq!(j.pointer("/data/fnos_mode").and_then(|v| v.as_bool()), Some(true));
+
+        srv.abort();
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

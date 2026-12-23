@@ -1,0 +1,17 @@
+{
+  ".url": {
+    "chmlfrp-lite.main": {
+      "title": "ChmlFrp Lite",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "",
+      "gatewayPrefix": "/app/chmlfrp-lite",
+      "gatewaySocket": "app.sock",
+      "url": "/app/chmlfrp-lite",
+      "allUsers": false,
+      "control": {
+        "accessPerm": "readonly"
+      }
+    }
+  }
+}

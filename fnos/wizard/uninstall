@@ -1,0 +1,23 @@
+[
+  {
+    "stepTitle": "卸载选项",
+    "items": [
+      {
+        "type": "radio",
+        "field": "wizard_clean_data",
+        "label": "应用配置与本地 SSL 证书处理方式",
+        "initValue": "keep",
+        "options": [
+          {
+            "label": "保留配置与证书（推荐，后续重装可直接恢复）",
+            "value": "keep"
+          },
+          {
+            "label": "彻底删除所有配置与本地 SSL 证书",
+            "value": "clean"
+          }
+        ]
+      }
+    ]
+  }
+]

@@ -1,0 +1,8 @@
+* text=auto
+fnos/manifest text eol=lf
+fnos/LICENSE text eol=lf
+fnos/config/* text eol=lf
+fnos/wizard/* text eol=lf
+fnos/app/ui/config text eol=lf
+fnos/cmd/* text eol=lf
+scripts/*.sh text eol=lf

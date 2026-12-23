@@ -69,6 +69,36 @@ pub enum DnsRecordMode {
     Aaaa,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DnsProviderKind {
+    Aliyun,
+    Cloudflare,
+    Tencent,
+    Huawei,
+    DnspodToken,
+}
+
+impl DnsProviderKind {
+    pub const ALL: [DnsProviderKind; 5] = [
+        DnsProviderKind::Aliyun,
+        DnsProviderKind::Cloudflare,
+        DnsProviderKind::Tencent,
+        DnsProviderKind::Huawei,
+        DnsProviderKind::DnspodToken,
+    ];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            DnsProviderKind::Aliyun => "阿里云",
+            DnsProviderKind::Cloudflare => "Cloudflare",
+            DnsProviderKind::Tencent => "腾讯云",
+            DnsProviderKind::Huawei => "华为云",
+            DnsProviderKind::DnspodToken => "DNSPod Token",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AcmeEnvironment {
@@ -127,6 +157,70 @@ impl Default for AliyunConfig {
             default_ttl: 600,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct CloudflareDnsConfig {
+    pub api_token: String,
+    pub email: String,
+    pub global_api_key: String,
+}
+
+impl CloudflareDnsConfig {
+    pub fn is_configured(&self) -> bool {
+        !self.api_token.trim().is_empty()
+            || (!self.email.trim().is_empty() && !self.global_api_key.trim().is_empty())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct TencentDnsConfig {
+    pub secret_id: String,
+    pub secret_key: String,
+}
+
+impl TencentDnsConfig {
+    pub fn is_configured(&self) -> bool {
+        !self.secret_id.trim().is_empty() && !self.secret_key.trim().is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct HuaweiDnsConfig {
+    pub access_key: String,
+    pub secret_key: String,
+    pub region: String,
+}
+
+impl HuaweiDnsConfig {
+    pub fn is_configured(&self) -> bool {
+        !self.access_key.trim().is_empty() && !self.secret_key.trim().is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DnspodTokenConfig {
+    pub token_id: String,
+    pub token: String,
+}
+
+impl DnspodTokenConfig {
+    pub fn is_configured(&self) -> bool {
+        !self.token_id.trim().is_empty() && !self.token.trim().is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DnsProvidersConfig {
+    pub cloudflare: CloudflareDnsConfig,
+    pub tencent: TencentDnsConfig,
+    pub huawei: HuaweiDnsConfig,
+    pub dnspod_token: DnspodTokenConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -189,6 +283,7 @@ impl Default for NodeSelectionPolicy {
 #[serde(default)]
 pub struct RuleDnsConfig {
     pub enabled: bool,
+    pub provider: Option<DnsProviderKind>,
     pub full_domain: String,
     pub root_domain: Option<String>,
     pub record_type: DnsRecordMode,
@@ -203,6 +298,7 @@ impl Default for RuleDnsConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            provider: None,
             full_domain: String::new(),
             root_domain: None,
             record_type: DnsRecordMode::Auto,
@@ -368,6 +464,7 @@ pub struct AppConfig {
     pub frpc_gogc: u32,
     pub frpc_gomemlimit: String,
     pub aliyun: AliyunConfig,
+    pub dns_providers: DnsProvidersConfig,
     pub acme: AcmeConfig,
     pub monitor: MonitorConfig,
     pub update: UpdateConfig,
@@ -388,6 +485,7 @@ impl Default for AppConfig {
             frpc_gogc: 20,
             frpc_gomemlimit: "12MiB".to_string(),
             aliyun: AliyunConfig::default(),
+            dns_providers: DnsProvidersConfig::default(),
             acme: AcmeConfig::default(),
             monitor: MonitorConfig::default(),
             update: UpdateConfig::default(),
@@ -400,6 +498,30 @@ impl Default for AppConfig {
 impl AppConfig {
     pub fn has_api_auth(&self) -> bool {
         !self.oauth.access_token.trim().is_empty() || !self.oauth.refresh_token.trim().is_empty()
+    }
+
+    pub fn is_dns_provider_configured(&self, kind: DnsProviderKind) -> bool {
+        match kind {
+            DnsProviderKind::Aliyun => {
+                !self.aliyun.access_key_id.trim().is_empty()
+                    && !self.aliyun.access_key_secret.trim().is_empty()
+            }
+            DnsProviderKind::Cloudflare => self.dns_providers.cloudflare.is_configured(),
+            DnsProviderKind::Tencent => self.dns_providers.tencent.is_configured(),
+            DnsProviderKind::Huawei => self.dns_providers.huawei.is_configured(),
+            DnsProviderKind::DnspodToken => self.dns_providers.dnspod_token.is_configured(),
+        }
+    }
+
+    pub fn configured_dns_providers(&self) -> Vec<DnsProviderKind> {
+        DnsProviderKind::ALL
+            .into_iter()
+            .filter(|&k| self.is_dns_provider_configured(k))
+            .collect()
+    }
+
+    pub fn has_any_dns_provider(&self) -> bool {
+        !self.configured_dns_providers().is_empty()
     }
 }
 

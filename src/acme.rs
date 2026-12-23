@@ -1,5 +1,5 @@
-use crate::aliyun_dns::AliyunDnsClient;
-use crate::config::{AcmeEnvironment, AppConfig};
+use crate::config::{AcmeEnvironment, AppConfig, DnsProviderKind};
+use crate::dns_providers::DnsDispatcher;
 use crate::logging::LogBuffer;
 use anyhow::{anyhow, Context, Result};
 use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD};
@@ -173,6 +173,7 @@ impl CertManager {
         cfg: &AppConfig,
         raw_domains: &[String],
         explicit_root: Option<&str>,
+        preferred_provider: Option<DnsProviderKind>,
         force_renew: bool,
     ) -> Result<CertPaths> {
         let domains = normalize_domains(raw_domains)?;
@@ -204,7 +205,8 @@ impl CertManager {
             }
         }
 
-        self.issue_dns01(cfg, &domains, explicit_root).await
+        self.issue_dns01(cfg, &domains, explicit_root, preferred_provider)
+            .await
     }
 
     async fn issue_dns01(
@@ -212,16 +214,15 @@ impl CertManager {
         cfg: &AppConfig,
         domains: &[String],
         explicit_root: Option<&str>,
+        preferred_provider: Option<DnsProviderKind>,
     ) -> Result<CertPaths> {
-        if cfg.aliyun.access_key_id.trim().is_empty()
-            || cfg.aliyun.access_key_secret.trim().is_empty()
-        {
+        if !cfg.has_any_dns_provider() {
             return Err(anyhow!(
-                "自动申请 SSL 证书需要先配置阿里云 AccessKeyId / AccessKeySecret (用于 DNS-01 验证)"
+                "自动申请 SSL 证书需要先在「系统配置」中配置至少一家 DNS 服务商凭据（阿里云 / Cloudflare / 腾讯云 / 华为云 / DNSPod，用于 DNS-01 验证）"
             ));
         }
 
-        let dns = AliyunDnsClient::new(&cfg.aliyun.access_key_id, &cfg.aliyun.access_key_secret)?;
+        let dns = DnsDispatcher::from_config(cfg);
         let directory_url = cfg.acme.environment.directory_url();
         let env_label = match cfg.acme.environment {
             AcmeEnvironment::Production => "Let's Encrypt 正式环境",
@@ -283,20 +284,28 @@ impl CertManager {
                 }
 
                 let txt_value = dns01_txt_value(&dns_chal.token, &thumbprint);
-                let (record_id, fqdn) = dns
-                    .add_acme_txt_record(&authz.identifier.value, explicit_root, &txt_value)
+                let (record_id, fqdn, provider_kind) = dns
+                    .add_acme_txt_record(
+                        &authz.identifier.value,
+                        explicit_root,
+                        preferred_provider,
+                        &txt_value,
+                    )
                     .await
                     .with_context(|| {
                         format!(
-                            "failed adding Aliyun _acme-challenge TXT for {}",
+                            "failed adding _acme-challenge TXT for {}",
                             authz.identifier.value
                         )
                     })?;
                 self.logs.info(
                     "acme",
                     format!(
-                        "Added Aliyun TXT {} -> {} (id={})",
-                        fqdn, txt_value, record_id
+                        "Added [{}] TXT {} -> {} (id={})",
+                        provider_kind.label(),
+                        fqdn,
+                        txt_value,
+                        record_id
                     ),
                 );
                 created_record_ids.push(record_id);
@@ -394,7 +403,7 @@ impl CertManager {
 }
 
 async fn cleanup_txt_records(
-    dns: &AliyunDnsClient,
+    dns: &DnsDispatcher,
     record_ids: &mut Vec<String>,
     logs: &LogBuffer,
 ) {

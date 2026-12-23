@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ChmlFrp Lite — 超低内存、零外部依赖的 ChmlFrp 守护面板</title>
-<meta name="description" content="ChmlFrp Lite 是基于 Rust 的 ChmlFrp 第三方高可用守护客户端与 Web 控制面板，内置纯 Rust frpc 核心，单进程仅约 7.5 MB RSS，支持 1 秒自动切换、阿里云 DNS 自动解析、免费 HTTPS 证书与 Webhook 告警。">
+<meta name="description" content="ChmlFrp Lite 是基于 Rust 的 ChmlFrp 第三方高可用守护客户端与 Web 控制面板，内置纯 Rust frpc 核心，单进程仅约 7.5 MB RSS，支持 1 秒自动切换、阿里云/Cloudflare/腾讯云/华为云/DNSPod 多云 DNS 自动解析、免费 HTTPS 证书与 Webhook 告警。">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='8' fill='%23f6821f'/%3E%3Cpath d='M16 6.5V12M16 20V25.5' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' opacity='.55'/%3E%3Ccircle cx='8.5' cy='16' r='2.3' fill='%23fff'/%3E%3Cpath d='M11 16H24M19.5 11.5L24 16L19.5 20.5' fill='none' stroke='%23fff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
 :root{
@@ -365,11 +365,11 @@ footer{
       <div>
         <div class="pill">
           <span class="pill-dot"></span>
-          <span>v0.1.9 · 内置纯 Rust frpc 核心 · 零外部依赖</span>
+          <span>v0.1.10 · 内置纯 Rust frpc 核心 · 多云 DNS 自动解析</span>
         </div>
         <h1>超低内存、全自动的<br><span class="accent">ChmlFrp 守护面板</span></h1>
         <p class="hero-desc">
-          专为 Debian / Ubuntu 服务器、软路由、NAS 与 macOS 打造。单二进制内嵌控制面板与纯 Rust 穿透核心，支持 <strong>1 秒故障自动切换</strong>、<strong>阿里云 DNS 同步</strong>、<strong>免费 HTTPS 证书</strong>与 <strong>Webhook 告警</strong>。
+          专为 <strong>飞牛 fnOS</strong>、Debian / Ubuntu 服务器、软路由、NAS 与 macOS 打造。单二进制内嵌控制面板与纯 Rust 穿透核心，支持 <strong>1 秒故障自动切换</strong>、<strong>阿里云 / Cloudflare / 腾讯云 / 华为云 / DNSPod 多云 DNS 同步</strong>、<strong>免费 HTTPS 证书</strong>与 <strong>Webhook 告警</strong>。
         </p>
         <div class="hero-cta">
           <a class="btn btn-pri btn-lg" href="#install">一键安装部署</a>
@@ -469,8 +469,8 @@ footer{
           <div class="f-ico">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
           </div>
-          <h3>阿里云 DNS 自动解析</h3>
-          <p>内置轻量 POP HMAC-SHA1 签名实现，切换节点或端口后自动更新 A / AAAA / CNAME 及游戏联机所需的 SRV 记录，也可直接在面板管理解析。</p>
+          <h3>多云 DNS 自动解析</h3>
+          <p>原生适配阿里云、Cloudflare、腾讯云 DNSPod、华为云 DNS 与 DNSPod Token。支持多家同时配置、按域名自动路由更新 A / AAAA / CNAME / SRV 记录。</p>
         </article>
 
         <article class="f-card">
@@ -511,12 +511,24 @@ footer{
 
       <div class="install-box">
         <div class="tabs" role="tablist">
-          <button class="tab-btn active" type="button" data-tab="linux">Debian / Ubuntu</button>
+          <button class="tab-btn active" type="button" data-tab="fnos">飞牛 fnOS (.fpk)</button>
+          <button class="tab-btn" type="button" data-tab="linux">Debian / Ubuntu</button>
           <button class="tab-btn" type="button" data-tab="macos">macOS</button>
           <button class="tab-btn" type="button" data-tab="windows">Windows</button>
         </div>
 
-        <div class="tab-panel active" id="tab-linux">
+        <div class="tab-panel active" id="tab-fnos">
+          <p>原生适配飞牛 fnOS 统一网关与桌面图标（无需开启 SSH 或 Docker，仅限 NAS 管理员安全访问）：</p>
+          <div class="cmd-wrap">
+            <button class="copy-btn" type="button" data-copy="https://github.com/innboom/chmlfrp-lite/releases/latest/download/chmlfrp-lite-fnos-amd64.fpk">复制链接</button>
+            <code>1. 下载 chmlfrp-lite-fnos-amd64.fpk（ARM 设备下载 arm64.fpk）&#10;2. 打开飞牛桌面「应用中心 → 右上角设置 → 手动安装」上传 .fpk 即可从桌面图标直接打开</code>
+          </div>
+          <div class="install-tip">
+            <span>内置「飞牛桌面 (5666)」与「飞牛影视 (8005)」一键 HTTPS 穿透模板，配置持久化保存于应用专属安全目录。</span>
+          </div>
+        </div>
+
+        <div class="tab-panel" id="tab-linux">
           <p>下载并运行安装脚本（自动配置 <code>systemd</code> 守护服务与开机自启）：</p>
           <div class="cmd-wrap">
             <button class="copy-btn" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/innboom/chmlfrp-lite/main/scripts/install-from-release.sh -o install.sh && sudo bash install.sh innboom/chmlfrp-lite">复制</button>
@@ -562,6 +574,16 @@ footer{
       </div>
 
       <div class="dl-grid">
+        <div class="dl-card">
+          <div class="dl-top"><span class="dl-os">飞牛 fnOS (x86_64)</span><span class="dl-arch">.fpk 原生包</span></div>
+          <div class="dl-desc">飞牛 NAS 原生应用安装包（x86_64 主机），支持桌面图标、统一网关与管理员鉴权。</div>
+          <a class="btn btn-pri btn-sm" href="https://github.com/innboom/chmlfrp-lite/releases/latest/download/chmlfrp-lite-fnos-amd64.fpk" target="_blank" rel="noopener">下载 fnos-amd64.fpk</a>
+        </div>
+        <div class="dl-card">
+          <div class="dl-top"><span class="dl-os">飞牛 fnOS (ARM64)</span><span class="dl-arch">.fpk 原生包</span></div>
+          <div class="dl-desc">适用于 ARM64 架构飞牛 NAS 设备的原生应用安装包。</div>
+          <a class="btn btn-sec btn-sm" href="https://github.com/innboom/chmlfrp-lite/releases/latest/download/chmlfrp-lite-fnos-arm64.fpk" target="_blank" rel="noopener">下载 fnos-arm64.fpk</a>
+        </div>
         <div class="dl-card">
           <div class="dl-top"><span class="dl-os">Linux amd64</span><span class="dl-arch">static musl</span></div>
           <div class="dl-desc">适用于 Debian / Ubuntu / CentOS 等常见 x86_64 服务器与虚拟机，静态链接零依赖。</div>
@@ -624,7 +646,7 @@ footer{
 
         <details class="faq-item">
           <summary>自动切换节点后，原来的域名还能访问吗？</summary>
-          <p>如果规则开启了阿里云 DNS 自动解析，换节点或换端口后会自动更新对应 <code>A</code> / <code>AAAA</code> / <code>CNAME</code> / <code>SRV</code> 记录。如果是 HTTPS 建站，还支持通过 Let's Encrypt 自动申请和续签免费 SSL 证书。</p>
+          <p>如果规则开启了自动 DNS 解析（支持阿里云、Cloudflare、腾讯云、华为云与 DNSPod Token，且支持多家并存自动识别域名归属），换节点或换端口后会自动更新对应 <code>A</code> / <code>AAAA</code> / <code>CNAME</code> / <code>SRV</code> 记录；HTTPS 建站还会自动通过对应服务商的 DNS-01 接口签发与续签免费 SSL 证书。</p>
         </details>
 
         <details class="faq-item">
