@@ -7,6 +7,7 @@ FNPACK_VER="1.3.4"
 FNPACK_BIN="${FNPACK_BIN:-}"
 
 mkdir -p "${DIST_DIR}"
+DIST_DIR="$(cd "${DIST_DIR}" && pwd)"
 
 if [ -z "${FNPACK_BIN}" ]; then
     if command -v fnpack >/dev/null 2>&1; then
@@ -15,7 +16,7 @@ if [ -z "${FNPACK_BIN}" ]; then
         FNPACK_BIN="/tmp/fnpack-${FNPACK_VER}-linux-amd64"
         if [ ! -x "${FNPACK_BIN}" ]; then
             echo "Downloading fnpack ${FNPACK_VER}..."
-            curl -fsSL "https://static2.fnnas.com/fnpack/fnpack-${FNPACK_VER}-linux-amd64" -o "${FNPACK_BIN}"
+            curl -fsSL --connect-timeout 15 --max-time 60 --retry 2 "https://static2.fnnas.com/fnpack/fnpack-${FNPACK_VER}-linux-amd64" -o "${FNPACK_BIN}"
             chmod +x "${FNPACK_BIN}"
         fi
     fi

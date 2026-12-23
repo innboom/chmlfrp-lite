@@ -60,6 +60,7 @@ jobs:
           cp target/aarch64-unknown-linux-gnu/release/chmlfrp-lite dist/chmlfrp-lite-linux-arm64
 
       - name: Build fnOS native packages (.fpk)
+        continue-on-error: true
         env:
           FNOS_DEVELOPER_KEY: ${{ secrets.FNOS_DEVELOPER_KEY }}
           FNOS_DEVELOPER_CRT: ${{ secrets.FNOS_DEVELOPER_CRT }}
