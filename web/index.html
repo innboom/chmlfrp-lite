@@ -811,7 +811,7 @@ async function api(path, opts={}){
   try{ j = JSON.parse(txt); }catch(_e){}
   if(!r.ok || !j || !j.ok){
     const errMsg = (j && j.error) ? j.error : (txt ? `HTTP ${r.status}: ${txt.slice(0,220)}` : `HTTP ${r.status}`);
-    if(r.status === 401 && !document.getElementById('authModal').classList.contains('open')){
+    if(r.status === 401 && j && j.auth_required && !document.getElementById('authModal').classList.contains('open')){
       openAuthModal('请输入 Web 访问密码以解锁面板');
     }
     const err = new Error(errMsg);
@@ -1091,6 +1091,11 @@ async function saveConfig(){
 }
 
 async function loadUserInfo(){
+  if(!hasApiAuth){
+    document.getElementById('hdrUser').textContent = '未授权登录';
+    document.getElementById('userInfoBox').innerHTML = '<span class="muted">尚未关联 ChmlFrp 账户，请点击右上角「网页一键授权登录」完成绑定。</span>';
+    return;
+  }
   try{
     const u = await api('/api/userinfo');
     document.getElementById('hdrUser').textContent = `${u.username} (${u.usergroup})`;

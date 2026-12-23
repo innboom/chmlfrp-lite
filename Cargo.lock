@@ -212,7 +212,7 @@ dependencies = [
 
 [[package]]
 name = "chmlfrp-lite"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "aes",
  "anyhow",

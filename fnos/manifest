@@ -1,5 +1,5 @@
 appname=chmlfrp-lite
-version=0.1.10
+version=0.1.11
 display_name=ChmlFrp Lite
 desc=超低内存、零外部依赖的 ChmlFrp 内网穿透高可用守护面板。内置纯 Rust 穿透核心（常规内存仅约 7.5 MB），支持节点并发测速选优、1 秒故障自动切换、阿里云/Cloudflare/腾讯云/华为云/DNSPod 多云 DNS 自动同步、Let's Encrypt 免费 HTTPS 证书自动签发续签与企微/钉钉/飞书 Webhook 告警，内置飞牛桌面与飞牛影视一键穿透模板。
 platform=x86

@@ -197,7 +197,11 @@ async fn auth_middleware(
             if !ok {
                 return (
                     StatusCode::UNAUTHORIZED,
-                    Json(serde_json::json!({ "ok": false, "error": "Unauthorized: invalid X-Auth-Token" })),
+                    Json(serde_json::json!({
+                        "ok": false,
+                        "auth_required": true,
+                        "error": "Unauthorized: invalid X-Auth-Token"
+                    })),
                 )
                     .into_response();
             }
@@ -949,7 +953,7 @@ async fn get_userinfo(State(state): State<AppState>) -> ApiResult {
     let cfg = state.config.get().await;
     let auth = ensure_api_auth(&state.config, Some(&state.logs))
         .await
-        .map_err(|e| err_json(StatusCode::UNAUTHORIZED, e))?;
+        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
     let client = ChmlFrpClient::new(&cfg.chmlfrp_base_url)
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let info = client
@@ -1276,7 +1280,7 @@ async fn get_tunnels(State(state): State<AppState>) -> ApiResult {
     let cfg = state.config.get().await;
     let auth = ensure_api_auth(&state.config, Some(&state.logs))
         .await
-        .map_err(|e| err_json(StatusCode::UNAUTHORIZED, e))?;
+        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
     let client = ChmlFrpClient::new(&cfg.chmlfrp_base_url)
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let list = client
@@ -1293,7 +1297,7 @@ async fn create_remote_tunnel(
     let cfg = state.config.get().await;
     let auth = ensure_api_auth(&state.config, Some(&state.logs))
         .await
-        .map_err(|e| err_json(StatusCode::UNAUTHORIZED, e))?;
+        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
     let client = ChmlFrpClient::new(&cfg.chmlfrp_base_url)
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let msg = client
@@ -1311,7 +1315,7 @@ async fn update_remote_tunnel(
     let cfg = state.config.get().await;
     let auth = ensure_api_auth(&state.config, Some(&state.logs))
         .await
-        .map_err(|e| err_json(StatusCode::UNAUTHORIZED, e))?;
+        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
     req.tunnelid = id;
     let client = ChmlFrpClient::new(&cfg.chmlfrp_base_url)
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
@@ -1337,7 +1341,7 @@ async fn get_remote_tunnel_config(
     let cfg = state.config.get().await;
     let auth = ensure_api_auth(&state.config, Some(&state.logs))
         .await
-        .map_err(|e| err_json(StatusCode::UNAUTHORIZED, e))?;
+        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
     let client = ChmlFrpClient::new(&cfg.chmlfrp_base_url)
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let content = client
@@ -1360,7 +1364,7 @@ async fn delete_remote_tunnel(
     let cfg = state.config.get().await;
     let auth = ensure_api_auth(&state.config, Some(&state.logs))
         .await
-        .map_err(|e| err_json(StatusCode::UNAUTHORIZED, e))?;
+        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
     let client = ChmlFrpClient::new(&cfg.chmlfrp_base_url)
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let msg = client
@@ -1377,7 +1381,7 @@ async fn offline_remote_tunnel(
     let cfg = state.config.get().await;
     let auth = ensure_api_auth(&state.config, Some(&state.logs))
         .await
-        .map_err(|e| err_json(StatusCode::UNAUTHORIZED, e))?;
+        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
     let client = ChmlFrpClient::new(&cfg.chmlfrp_base_url)
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let msg = client
@@ -1633,6 +1637,16 @@ mod tests {
         assert_eq!(r_api.status(), StatusCode::OK);
         let j: serde_json::Value = r_api.json().await.unwrap();
         assert_eq!(j.pointer("/data/fnos_mode").and_then(|v| v.as_bool()), Some(true));
+
+        // 4. Fresh install without ChmlFrp OAuth must NOT return 401 (which would trigger Web password modal)
+        let r_uinfo = http
+            .get(format!("{}/app/chmlfrp-lite/api/userinfo", base))
+            .header("X-Trim-Userid", "1000")
+            .header("X-Trim-Isadmin", "true")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_uinfo.status(), StatusCode::BAD_REQUEST);
 
         srv.abort();
         let _ = std::fs::remove_dir_all(dir);
