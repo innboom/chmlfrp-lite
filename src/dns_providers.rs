@@ -6,8 +6,12 @@ use crate::aliyun_dns::{
 };
 use crate::chmlfrp::NodeInfo;
 use crate::config::{
-    AppConfig, CloudflareDnsConfig, DnspodTokenConfig, DnsProviderKind, HuaweiDnsConfig,
+    AppConfig, CloudflareDnsConfig, DnsProviderKind, DnspodTokenConfig, HuaweiDnsConfig,
     ManagedRule, TencentDnsConfig,
+};
+use crate::dns_providers_ext::{
+    AliyunEsaClient, BaiduDnsClient, DnslaClient, NamesiloClient, PorkbunClient, TencentEoClient,
+    VercelDnsClient, VolcengineDnsClient,
 };
 use anyhow::{anyhow, Context, Result};
 use chrono::{TimeZone, Utc};
@@ -24,7 +28,7 @@ const TENCENT_DNSPOD_ENDPOINT: &str = "https://dnspod.tencentcloudapi.com/";
 const TENCENT_DNSPOD_VERSION: &str = "2021-03-23";
 const HUAWEI_DEFAULT_HOST: &str = "dns.myhuaweicloud.com";
 const DNSPOD_LEGACY_BASE: &str = "https://dnsapi.cn";
-const USER_AGENT_STR: &str = "chmlfrp-lite/0.1.10 (https://github.com/innboom/chmlfrp-lite)";
+const USER_AGENT_STR: &str = "chmlfrp-lite/0.1.12 (https://github.com/innboom/chmlfrp-lite)";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DnsDomainSummary {
@@ -69,10 +73,18 @@ pub struct CompositeRecordId {
 pub fn encode_composite_id(provider: DnsProviderKind, scope: &str, raw_id: &str) -> String {
     let prefix = match provider {
         DnsProviderKind::Aliyun => return format!("ali~{}", raw_id),
+        DnsProviderKind::AliyunEsa => "esa",
         DnsProviderKind::Cloudflare => "cf",
         DnsProviderKind::Tencent => "tc",
+        DnsProviderKind::TencentEo => "teo",
         DnsProviderKind::Huawei => "hw",
+        DnsProviderKind::Volcengine => "volc",
+        DnsProviderKind::Baidu => "bd",
         DnsProviderKind::DnspodToken => "dp",
+        DnsProviderKind::Dnsla => "dla",
+        DnsProviderKind::Namesilo => "nsl",
+        DnsProviderKind::Porkbun => "pkb",
+        DnsProviderKind::Vercel => "vcl",
     };
     format!("{}~{}~{}", prefix, scope, raw_id)
 }
@@ -103,17 +115,26 @@ pub fn decode_composite_id(composite: &str) -> Result<CompositeRecordId> {
                 raw_id: raw.to_string(),
             })
         }
-        "cf" | "tc" | "hw" | "dp" => {
+        "esa" | "cf" | "tc" | "teo" | "hw" | "volc" | "bd" | "dp" | "dla" | "nsl" | "pkb"
+        | "vcl" => {
             let scope = parts.next().unwrap_or_default();
             let raw = parts.next().unwrap_or_default();
             if scope.is_empty() || raw.is_empty() {
                 return Err(anyhow!("invalid composite record_id '{}'", trimmed));
             }
             let provider = match prefix {
+                "esa" => DnsProviderKind::AliyunEsa,
                 "cf" => DnsProviderKind::Cloudflare,
                 "tc" => DnsProviderKind::Tencent,
+                "teo" => DnsProviderKind::TencentEo,
                 "hw" => DnsProviderKind::Huawei,
+                "volc" => DnsProviderKind::Volcengine,
+                "bd" => DnsProviderKind::Baidu,
                 "dp" => DnsProviderKind::DnspodToken,
+                "dla" => DnsProviderKind::Dnsla,
+                "nsl" => DnsProviderKind::Namesilo,
+                "pkb" => DnsProviderKind::Porkbun,
+                "vcl" => DnsProviderKind::Vercel,
                 _ => unreachable!(),
             };
             Ok(CompositeRecordId {
@@ -126,7 +147,7 @@ pub fn decode_composite_id(composite: &str) -> Result<CompositeRecordId> {
     }
 }
 
-fn build_http_client() -> Result<Client> {
+pub(crate) fn build_http_client() -> Result<Client> {
     Client::builder()
         .timeout(Duration::from_secs(18))
         .user_agent(USER_AGENT_STR)
@@ -134,7 +155,7 @@ fn build_http_client() -> Result<Client> {
         .context("failed to initialize DNS HTTP client")
 }
 
-fn hex_lower(bytes: &[u8]) -> String {
+pub(crate) fn hex_lower(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for b in bytes {
         use std::fmt::Write;
@@ -143,11 +164,11 @@ fn hex_lower(bytes: &[u8]) -> String {
     out
 }
 
-fn sha256_hex(data: &[u8]) -> String {
+pub(crate) fn sha256_hex(data: &[u8]) -> String {
     hex_lower(digest(&SHA256, data).as_ref())
 }
 
-fn hmac_sha256(key_bytes: &[u8], msg: &[u8]) -> Vec<u8> {
+pub(crate) fn hmac_sha256(key_bytes: &[u8], msg: &[u8]) -> Vec<u8> {
     let key = hmac::Key::new(hmac::HMAC_SHA256, key_bytes);
     hmac::sign(&key, msg).as_ref().to_vec()
 }
@@ -198,7 +219,10 @@ fn normalize_record_value_for_cmp(record_type: &str, val: &str) -> String {
     }
 }
 
-fn parse_srv_value(value: &str, fallback_prio: Option<u16>) -> Result<(u16, u16, u16, String)> {
+pub(crate) fn parse_srv_value(
+    value: &str,
+    fallback_prio: Option<u16>,
+) -> Result<(u16, u16, u16, String)> {
     let parts: Vec<&str> = value.split_whitespace().collect();
     if parts.len() == 4 {
         let prio = parts[0]
@@ -1741,6 +1765,10 @@ impl DnsDispatcher {
         )
     }
 
+    fn aliyun_esa(&self) -> Result<AliyunEsaClient> {
+        AliyunEsaClient::new(&self.cfg.dns_providers.aliyun_esa, &self.cfg.aliyun)
+    }
+
     fn cloudflare(&self) -> Result<CloudflareDnsClient> {
         CloudflareDnsClient::new(&self.cfg.dns_providers.cloudflare)
     }
@@ -1749,12 +1777,43 @@ impl DnsDispatcher {
         TencentDnsClient::new(&self.cfg.dns_providers.tencent)
     }
 
+    fn tencent_eo(&self) -> Result<TencentEoClient> {
+        TencentEoClient::new(
+            &self.cfg.dns_providers.tencent_eo,
+            &self.cfg.dns_providers.tencent,
+        )
+    }
+
     fn huawei(&self) -> Result<HuaweiDnsClient> {
         HuaweiDnsClient::new(&self.cfg.dns_providers.huawei)
     }
 
+    fn volcengine(&self) -> Result<VolcengineDnsClient> {
+        VolcengineDnsClient::new(&self.cfg.dns_providers.volcengine)
+    }
+
+    fn baidu(&self) -> Result<BaiduDnsClient> {
+        BaiduDnsClient::new(&self.cfg.dns_providers.baidu)
+    }
+
     fn dnspod_token(&self) -> Result<DnspodTokenClient> {
         DnspodTokenClient::new(&self.cfg.dns_providers.dnspod_token)
+    }
+
+    fn dnsla(&self) -> Result<DnslaClient> {
+        DnslaClient::new(&self.cfg.dns_providers.dnsla)
+    }
+
+    fn namesilo(&self) -> Result<NamesiloClient> {
+        NamesiloClient::new(&self.cfg.dns_providers.namesilo)
+    }
+
+    fn porkbun(&self) -> Result<PorkbunClient> {
+        PorkbunClient::new(&self.cfg.dns_providers.porkbun)
+    }
+
+    fn vercel(&self) -> Result<VercelDnsClient> {
+        VercelDnsClient::new(&self.cfg.dns_providers.vercel)
     }
 
     pub async fn describe_domains_for_provider(
@@ -1775,10 +1834,18 @@ impl DnsDispatcher {
                     })
                     .collect())
             }
+            DnsProviderKind::AliyunEsa => self.aliyun_esa()?.describe_domains().await,
             DnsProviderKind::Cloudflare => self.cloudflare()?.describe_domains().await,
             DnsProviderKind::Tencent => self.tencent()?.describe_domains().await,
+            DnsProviderKind::TencentEo => self.tencent_eo()?.describe_domains().await,
             DnsProviderKind::Huawei => self.huawei()?.describe_domains().await,
+            DnsProviderKind::Volcengine => self.volcengine()?.describe_domains().await,
+            DnsProviderKind::Baidu => self.baidu()?.describe_domains().await,
             DnsProviderKind::DnspodToken => self.dnspod_token()?.describe_domains().await,
+            DnsProviderKind::Dnsla => self.dnsla()?.describe_domains().await,
+            DnsProviderKind::Namesilo => self.namesilo()?.describe_domains().await,
+            DnsProviderKind::Porkbun => self.porkbun()?.describe_domains().await,
+            DnsProviderKind::Vercel => self.vercel()?.describe_domains().await,
         }
     }
 
@@ -1793,7 +1860,7 @@ impl DnsDispatcher {
         let configured = self.cfg.configured_dns_providers();
         if configured.is_empty() {
             return Err(anyhow!(
-                "尚未配置任何 DNS 服务商凭据（支持阿里云 / Cloudflare / 腾讯云 / 华为云 / DNSPod Token）"
+                "尚未配置任何 DNS 服务商凭据（支持阿里云 DNS / 阿里云 ESA / Cloudflare / 腾讯云 / EdgeOne / 华为云 / 火山引擎 / 百度智能云 / DNSPod / DNS.LA / NameSilo / Porkbun / Vercel）"
             ));
         }
 
@@ -1848,7 +1915,7 @@ impl DnsDispatcher {
         let configured = self.cfg.configured_dns_providers();
         if configured.is_empty() {
             return Err(anyhow!(
-                "尚未配置任何 DNS 服务商凭据（请在系统配置中填写阿里云 / Cloudflare / 腾讯云 / 华为云 / DNSPod 密钥）"
+                "尚未配置任何 DNS 服务商凭据（请在系统配置中填写阿里云 DNS / 阿里云 ESA / Cloudflare / 腾讯云 / EdgeOne / 华为云 / 火山引擎 / 百度云等密钥）"
             ));
         }
 
@@ -1935,6 +2002,11 @@ impl DnsDispatcher {
                     })
                     .collect())
             }
+            DnsProviderKind::AliyunEsa => {
+                self.aliyun_esa()?
+                    .describe_domain_records(domain_name, rr_keyword)
+                    .await
+            }
             DnsProviderKind::Cloudflare => {
                 self.cloudflare()?
                     .describe_domain_records(domain_name, rr_keyword)
@@ -1945,13 +2017,48 @@ impl DnsDispatcher {
                     .describe_domain_records(domain_name, rr_keyword)
                     .await
             }
+            DnsProviderKind::TencentEo => {
+                self.tencent_eo()?
+                    .describe_domain_records(domain_name, rr_keyword)
+                    .await
+            }
             DnsProviderKind::Huawei => {
                 self.huawei()?
                     .describe_domain_records(domain_name, rr_keyword)
                     .await
             }
+            DnsProviderKind::Volcengine => {
+                self.volcengine()?
+                    .describe_domain_records(domain_name, rr_keyword)
+                    .await
+            }
+            DnsProviderKind::Baidu => {
+                self.baidu()?
+                    .describe_domain_records(domain_name, rr_keyword)
+                    .await
+            }
             DnsProviderKind::DnspodToken => {
                 self.dnspod_token()?
+                    .describe_domain_records(domain_name, rr_keyword)
+                    .await
+            }
+            DnsProviderKind::Dnsla => {
+                self.dnsla()?
+                    .describe_domain_records(domain_name, rr_keyword)
+                    .await
+            }
+            DnsProviderKind::Namesilo => {
+                self.namesilo()?
+                    .describe_domain_records(domain_name, rr_keyword)
+                    .await
+            }
+            DnsProviderKind::Porkbun => {
+                self.porkbun()?
+                    .describe_domain_records(domain_name, rr_keyword)
+                    .await
+            }
+            DnsProviderKind::Vercel => {
+                self.vercel()?
                     .describe_domain_records(domain_name, rr_keyword)
                     .await
             }
@@ -1980,6 +2087,11 @@ impl DnsDispatcher {
                     .await?;
                 Ok(encode_composite_id(DnsProviderKind::Aliyun, "", &raw))
             }
+            DnsProviderKind::AliyunEsa => {
+                self.aliyun_esa()?
+                    .add_domain_record(domain_name, rr, record_type, value, ttl, priority)
+                    .await
+            }
             DnsProviderKind::Cloudflare => {
                 self.cloudflare()?
                     .add_domain_record(domain_name, rr, record_type, value, ttl, priority)
@@ -1990,13 +2102,48 @@ impl DnsDispatcher {
                     .add_domain_record(domain_name, rr, record_type, value, ttl, priority)
                     .await
             }
+            DnsProviderKind::TencentEo => {
+                self.tencent_eo()?
+                    .add_domain_record(domain_name, rr, record_type, value, ttl, priority)
+                    .await
+            }
             DnsProviderKind::Huawei => {
                 self.huawei()?
                     .add_domain_record(domain_name, rr, record_type, value, ttl, priority)
                     .await
             }
+            DnsProviderKind::Volcengine => {
+                self.volcengine()?
+                    .add_domain_record(domain_name, rr, record_type, value, ttl, priority)
+                    .await
+            }
+            DnsProviderKind::Baidu => {
+                self.baidu()?
+                    .add_domain_record(domain_name, rr, record_type, value, ttl, priority)
+                    .await
+            }
             DnsProviderKind::DnspodToken => {
                 self.dnspod_token()?
+                    .add_domain_record(domain_name, rr, record_type, value, ttl, priority)
+                    .await
+            }
+            DnsProviderKind::Dnsla => {
+                self.dnsla()?
+                    .add_domain_record(domain_name, rr, record_type, value, ttl, priority)
+                    .await
+            }
+            DnsProviderKind::Namesilo => {
+                self.namesilo()?
+                    .add_domain_record(domain_name, rr, record_type, value, ttl, priority)
+                    .await
+            }
+            DnsProviderKind::Porkbun => {
+                self.porkbun()?
+                    .add_domain_record(domain_name, rr, record_type, value, ttl, priority)
+                    .await
+            }
+            DnsProviderKind::Vercel => {
+                self.vercel()?
                     .add_domain_record(domain_name, rr, record_type, value, ttl, priority)
                     .await
             }
@@ -2020,6 +2167,11 @@ impl DnsDispatcher {
                     .update_domain_record(&parsed.raw_id, rr, record_type, value, ttl, priority)
                     .await
             }
+            DnsProviderKind::AliyunEsa => {
+                self.aliyun_esa()?
+                    .update_domain_record(&parsed.raw_id, record_type, value, ttl, priority)
+                    .await
+            }
             DnsProviderKind::Cloudflare => {
                 self.cloudflare()?
                     .update_domain_record(
@@ -2044,6 +2196,20 @@ impl DnsDispatcher {
                     .update_domain_record(dom, &parsed.raw_id, rr, record_type, value, ttl, priority)
                     .await
             }
+            DnsProviderKind::TencentEo => {
+                self.tencent_eo()?
+                    .update_domain_record(
+                        &parsed.scope,
+                        &parsed.raw_id,
+                        domain_name,
+                        rr,
+                        record_type,
+                        value,
+                        ttl,
+                        priority,
+                    )
+                    .await
+            }
             DnsProviderKind::Huawei => {
                 self.huawei()?
                     .update_domain_record(
@@ -2058,6 +2224,21 @@ impl DnsDispatcher {
                     )
                     .await
             }
+            DnsProviderKind::Volcengine => {
+                self.volcengine()?
+                    .update_domain_record(&parsed.raw_id, rr, record_type, value, ttl, priority)
+                    .await
+            }
+            DnsProviderKind::Baidu => {
+                let dom = if parsed.scope.is_empty() {
+                    domain_name
+                } else {
+                    &parsed.scope
+                };
+                self.baidu()?
+                    .update_domain_record(dom, &parsed.raw_id, rr, record_type, value, ttl, priority)
+                    .await
+            }
             DnsProviderKind::DnspodToken => {
                 let dom = if parsed.scope.is_empty() {
                     domain_name
@@ -2066,6 +2247,36 @@ impl DnsDispatcher {
                 };
                 self.dnspod_token()?
                     .update_domain_record(dom, &parsed.raw_id, rr, record_type, value, ttl, priority)
+                    .await
+            }
+            DnsProviderKind::Dnsla => {
+                self.dnsla()?
+                    .update_domain_record(&parsed.raw_id, rr, record_type, value, ttl, priority)
+                    .await
+            }
+            DnsProviderKind::Namesilo => {
+                let dom = if parsed.scope.is_empty() {
+                    domain_name
+                } else {
+                    &parsed.scope
+                };
+                self.namesilo()?
+                    .update_domain_record(dom, &parsed.raw_id, rr, record_type, value, ttl, priority)
+                    .await
+            }
+            DnsProviderKind::Porkbun => {
+                let dom = if parsed.scope.is_empty() {
+                    domain_name
+                } else {
+                    &parsed.scope
+                };
+                self.porkbun()?
+                    .update_domain_record(dom, &parsed.raw_id, rr, record_type, value, ttl, priority)
+                    .await
+            }
+            DnsProviderKind::Vercel => {
+                self.vercel()?
+                    .update_domain_record(&parsed.raw_id, rr, record_type, value, ttl, priority)
                     .await
             }
         }
@@ -2075,6 +2286,9 @@ impl DnsDispatcher {
         let parsed = decode_composite_id(composite_id)?;
         match parsed.provider {
             DnsProviderKind::Aliyun => self.aliyun()?.delete_domain_record(&parsed.raw_id).await,
+            DnsProviderKind::AliyunEsa => {
+                self.aliyun_esa()?.delete_domain_record(&parsed.raw_id).await
+            }
             DnsProviderKind::Cloudflare => {
                 self.cloudflare()?
                     .delete_domain_record(&parsed.scope, &parsed.raw_id)
@@ -2085,13 +2299,42 @@ impl DnsDispatcher {
                     .delete_domain_record(&parsed.scope, &parsed.raw_id)
                     .await
             }
+            DnsProviderKind::TencentEo => {
+                self.tencent_eo()?
+                    .delete_domain_record(&parsed.scope, &parsed.raw_id)
+                    .await
+            }
             DnsProviderKind::Huawei => {
                 self.huawei()?
                     .delete_domain_record(&parsed.scope, &parsed.raw_id)
                     .await
             }
+            DnsProviderKind::Volcengine => {
+                self.volcengine()?.delete_domain_record(&parsed.raw_id).await
+            }
+            DnsProviderKind::Baidu => {
+                self.baidu()?
+                    .delete_domain_record(&parsed.scope, &parsed.raw_id)
+                    .await
+            }
             DnsProviderKind::DnspodToken => {
                 self.dnspod_token()?
+                    .delete_domain_record(&parsed.scope, &parsed.raw_id)
+                    .await
+            }
+            DnsProviderKind::Dnsla => self.dnsla()?.delete_domain_record(&parsed.raw_id).await,
+            DnsProviderKind::Namesilo => {
+                self.namesilo()?
+                    .delete_domain_record(&parsed.scope, &parsed.raw_id)
+                    .await
+            }
+            DnsProviderKind::Porkbun => {
+                self.porkbun()?
+                    .delete_domain_record(&parsed.scope, &parsed.raw_id)
+                    .await
+            }
+            DnsProviderKind::Vercel => {
+                self.vercel()?
                     .delete_domain_record(&parsed.scope, &parsed.raw_id)
                     .await
             }

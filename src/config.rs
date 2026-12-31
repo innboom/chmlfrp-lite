@@ -73,28 +73,52 @@ pub enum DnsRecordMode {
 #[serde(rename_all = "snake_case")]
 pub enum DnsProviderKind {
     Aliyun,
+    AliyunEsa,
     Cloudflare,
     Tencent,
+    TencentEo,
     Huawei,
+    Volcengine,
+    Baidu,
     DnspodToken,
+    Dnsla,
+    Namesilo,
+    Porkbun,
+    Vercel,
 }
 
 impl DnsProviderKind {
-    pub const ALL: [DnsProviderKind; 5] = [
+    pub const ALL: [DnsProviderKind; 13] = [
         DnsProviderKind::Aliyun,
+        DnsProviderKind::AliyunEsa,
         DnsProviderKind::Cloudflare,
         DnsProviderKind::Tencent,
+        DnsProviderKind::TencentEo,
         DnsProviderKind::Huawei,
+        DnsProviderKind::Volcengine,
+        DnsProviderKind::Baidu,
         DnsProviderKind::DnspodToken,
+        DnsProviderKind::Dnsla,
+        DnsProviderKind::Namesilo,
+        DnsProviderKind::Porkbun,
+        DnsProviderKind::Vercel,
     ];
 
     pub fn label(&self) -> &'static str {
         match self {
-            DnsProviderKind::Aliyun => "阿里云",
+            DnsProviderKind::Aliyun => "阿里云 DNS",
+            DnsProviderKind::AliyunEsa => "阿里云 ESA",
             DnsProviderKind::Cloudflare => "Cloudflare",
-            DnsProviderKind::Tencent => "腾讯云",
-            DnsProviderKind::Huawei => "华为云",
+            DnsProviderKind::Tencent => "腾讯云 DNS",
+            DnsProviderKind::TencentEo => "腾讯云 EdgeOne",
+            DnsProviderKind::Huawei => "华为云 DNS",
+            DnsProviderKind::Volcengine => "火山引擎 DNS",
+            DnsProviderKind::Baidu => "百度智能云",
             DnsProviderKind::DnspodToken => "DNSPod Token",
+            DnsProviderKind::Dnsla => "DNS.LA",
+            DnsProviderKind::Namesilo => "NameSilo",
+            DnsProviderKind::Porkbun => "Porkbun",
+            DnsProviderKind::Vercel => "Vercel DNS",
         }
     }
 }
@@ -161,6 +185,40 @@ impl Default for AliyunConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
+pub struct AliyunEsaConfig {
+    pub access_key_id: String,
+    pub access_key_secret: String,
+    pub region: String,
+    pub reuse_aliyun_ak: bool,
+}
+
+impl AliyunEsaConfig {
+    pub fn resolve_credentials(&self, aliyun: &AliyunConfig) -> Option<(String, String)> {
+        if !self.access_key_id.trim().is_empty() && !self.access_key_secret.trim().is_empty() {
+            return Some((
+                self.access_key_id.trim().to_string(),
+                self.access_key_secret.trim().to_string(),
+            ));
+        }
+        if self.reuse_aliyun_ak
+            && !aliyun.access_key_id.trim().is_empty()
+            && !aliyun.access_key_secret.trim().is_empty()
+        {
+            return Some((
+                aliyun.access_key_id.trim().to_string(),
+                aliyun.access_key_secret.trim().to_string(),
+            ));
+        }
+        None
+    }
+
+    pub fn is_configured_with(&self, aliyun: &AliyunConfig) -> bool {
+        self.resolve_credentials(aliyun).is_some()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct CloudflareDnsConfig {
     pub api_token: String,
     pub email: String,
@@ -189,6 +247,37 @@ impl TencentDnsConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
+pub struct TencentEoConfig {
+    pub secret_id: String,
+    pub secret_key: String,
+    pub intl: bool,
+    pub reuse_tencent_cred: bool,
+}
+
+impl TencentEoConfig {
+    pub fn resolve_credentials(&self, tencent: &TencentDnsConfig) -> Option<(String, String)> {
+        if !self.secret_id.trim().is_empty() && !self.secret_key.trim().is_empty() {
+            return Some((
+                self.secret_id.trim().to_string(),
+                self.secret_key.trim().to_string(),
+            ));
+        }
+        if self.reuse_tencent_cred && tencent.is_configured() {
+            return Some((
+                tencent.secret_id.trim().to_string(),
+                tencent.secret_key.trim().to_string(),
+            ));
+        }
+        None
+    }
+
+    pub fn is_configured_with(&self, tencent: &TencentDnsConfig) -> bool {
+        self.resolve_credentials(tencent).is_some()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct HuaweiDnsConfig {
     pub access_key: String,
     pub secret_key: String,
@@ -196,6 +285,32 @@ pub struct HuaweiDnsConfig {
 }
 
 impl HuaweiDnsConfig {
+    pub fn is_configured(&self) -> bool {
+        !self.access_key.trim().is_empty() && !self.secret_key.trim().is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct VolcengineDnsConfig {
+    pub access_key_id: String,
+    pub secret_access_key: String,
+}
+
+impl VolcengineDnsConfig {
+    pub fn is_configured(&self) -> bool {
+        !self.access_key_id.trim().is_empty() && !self.secret_access_key.trim().is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct BaiduDnsConfig {
+    pub access_key: String,
+    pub secret_key: String,
+}
+
+impl BaiduDnsConfig {
     pub fn is_configured(&self) -> bool {
         !self.access_key.trim().is_empty() && !self.secret_key.trim().is_empty()
     }
@@ -216,11 +331,70 @@ impl DnspodTokenConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
+pub struct DnslaConfig {
+    pub api_id: String,
+    pub api_secret: String,
+}
+
+impl DnslaConfig {
+    pub fn is_configured(&self) -> bool {
+        !self.api_id.trim().is_empty() && !self.api_secret.trim().is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct NamesiloConfig {
+    pub api_key: String,
+}
+
+impl NamesiloConfig {
+    pub fn is_configured(&self) -> bool {
+        !self.api_key.trim().is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PorkbunConfig {
+    pub api_key: String,
+    pub secret_api_key: String,
+}
+
+impl PorkbunConfig {
+    pub fn is_configured(&self) -> bool {
+        !self.api_key.trim().is_empty() && !self.secret_api_key.trim().is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct VercelDnsConfig {
+    pub api_token: String,
+    pub team_id: String,
+}
+
+impl VercelDnsConfig {
+    pub fn is_configured(&self) -> bool {
+        !self.api_token.trim().is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct DnsProvidersConfig {
+    pub aliyun_esa: AliyunEsaConfig,
     pub cloudflare: CloudflareDnsConfig,
     pub tencent: TencentDnsConfig,
+    pub tencent_eo: TencentEoConfig,
     pub huawei: HuaweiDnsConfig,
+    pub volcengine: VolcengineDnsConfig,
+    pub baidu: BaiduDnsConfig,
     pub dnspod_token: DnspodTokenConfig,
+    pub dnsla: DnslaConfig,
+    pub namesilo: NamesiloConfig,
+    pub porkbun: PorkbunConfig,
+    pub vercel: VercelDnsConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -506,10 +680,23 @@ impl AppConfig {
                 !self.aliyun.access_key_id.trim().is_empty()
                     && !self.aliyun.access_key_secret.trim().is_empty()
             }
+            DnsProviderKind::AliyunEsa => {
+                self.dns_providers.aliyun_esa.is_configured_with(&self.aliyun)
+            }
             DnsProviderKind::Cloudflare => self.dns_providers.cloudflare.is_configured(),
             DnsProviderKind::Tencent => self.dns_providers.tencent.is_configured(),
+            DnsProviderKind::TencentEo => self
+                .dns_providers
+                .tencent_eo
+                .is_configured_with(&self.dns_providers.tencent),
             DnsProviderKind::Huawei => self.dns_providers.huawei.is_configured(),
+            DnsProviderKind::Volcengine => self.dns_providers.volcengine.is_configured(),
+            DnsProviderKind::Baidu => self.dns_providers.baidu.is_configured(),
             DnsProviderKind::DnspodToken => self.dns_providers.dnspod_token.is_configured(),
+            DnsProviderKind::Dnsla => self.dns_providers.dnsla.is_configured(),
+            DnsProviderKind::Namesilo => self.dns_providers.namesilo.is_configured(),
+            DnsProviderKind::Porkbun => self.dns_providers.porkbun.is_configured(),
+            DnsProviderKind::Vercel => self.dns_providers.vercel.is_configured(),
         }
     }
 
@@ -748,5 +935,85 @@ mod tests {
         }"#;
         let r2: ManagedRule = serde_json::from_str(pinned_payload).unwrap();
         assert_eq!(r2.selection.mode, SelectionMode::Pinned("英国伦敦".into()));
+    }
+
+    #[test]
+    fn backward_compat_with_v0_1_8_and_v0_1_11_configs() {
+        // 1) v0.1.8 config (no dns_providers object at all, rule.dns has no provider field)
+        let v018_json = r#"{
+            "listen_addr": "0.0.0.0:9090",
+            "chmlfrp_token": "tok_v018",
+            "aliyun": {
+                "access_key_id": "LTAI_OLD",
+                "access_key_secret": "SEC_OLD",
+                "default_ttl": 600
+            },
+            "rules": [{
+                "id": "r_old",
+                "name": "web_https",
+                "enabled": true,
+                "port_type": "https",
+                "local_ip": "127.0.0.1",
+                "local_port": 8080,
+                "band_domain": "app.example.com",
+                "dns": {
+                    "enabled": true,
+                    "full_domain": "app.example.com"
+                },
+                "tls": { "auto_cert": true }
+            }]
+        }"#;
+        let cfg_018: AppConfig = serde_json::from_str(v018_json).unwrap();
+        assert_eq!(
+            cfg_018.configured_dns_providers(),
+            vec![DnsProviderKind::Aliyun]
+        );
+        assert!(!cfg_018.is_dns_provider_configured(DnsProviderKind::AliyunEsa));
+        assert_eq!(cfg_018.rules[0].dns.provider, None);
+
+        // 2) v0.1.11 config (only 4 providers under dns_providers, rules pinned to old variants)
+        let v0111_json = r#"{
+            "listen_addr": "0.0.0.0:9090",
+            "aliyun": { "access_key_id": "", "access_key_secret": "", "default_ttl": 600 },
+            "dns_providers": {
+                "cloudflare": { "api_token": "cf_tok_123", "email": "", "global_api_key": "" },
+                "tencent": { "secret_id": "AKID_TC", "secret_key": "SK_TC" },
+                "huawei": { "access_key": "HW_AK", "secret_key": "HW_SK", "region": "" },
+                "dnspod_token": { "token_id": "10001", "token": "dp_tok" }
+            },
+            "rules": [
+                { "id": "1", "name": "cf_rule", "dns": { "enabled": true, "provider": "cloudflare", "full_domain": "a.cf.com" } },
+                { "id": "2", "name": "tc_rule", "dns": { "enabled": true, "provider": "tencent", "full_domain": "b.tc.com" } },
+                { "id": "3", "name": "hw_rule", "dns": { "enabled": true, "provider": "huawei", "full_domain": "c.hw.com" } },
+                { "id": "4", "name": "dp_rule", "dns": { "enabled": true, "provider": "dnspod_token", "full_domain": "d.dp.com" } }
+            ]
+        }"#;
+        let cfg_0111: AppConfig = serde_json::from_str(v0111_json).unwrap();
+        assert_eq!(
+            cfg_0111.configured_dns_providers(),
+            vec![
+                DnsProviderKind::Cloudflare,
+                DnsProviderKind::Tencent,
+                DnsProviderKind::Huawei,
+                DnsProviderKind::DnspodToken,
+            ]
+        );
+        assert!(!cfg_0111.is_dns_provider_configured(DnsProviderKind::TencentEo));
+        assert_eq!(
+            cfg_0111.rules[0].dns.provider,
+            Some(DnsProviderKind::Cloudflare)
+        );
+        assert_eq!(
+            cfg_0111.rules[1].dns.provider,
+            Some(DnsProviderKind::Tencent)
+        );
+        assert_eq!(
+            cfg_0111.rules[2].dns.provider,
+            Some(DnsProviderKind::Huawei)
+        );
+        assert_eq!(
+            cfg_0111.rules[3].dns.provider,
+            Some(DnsProviderKind::DnspodToken)
+        );
     }
 }

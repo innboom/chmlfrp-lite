@@ -399,14 +399,23 @@ pub fn build_canonical_query(params: &BTreeMap<&str, &str>) -> String {
         .join("&")
 }
 
-pub fn sign_pop_get(canonical_query: &str, access_key_secret: &str) -> Result<String> {
-    let string_to_sign = format!("GET&%2F&{}", aliyun_percent_encode(canonical_query));
+pub fn sign_pop_request(
+    http_method: &str,
+    canonical_query: &str,
+    access_key_secret: &str,
+) -> Result<String> {
+    let method = http_method.trim().to_ascii_uppercase();
+    let string_to_sign = format!("{}&%2F&{}", method, aliyun_percent_encode(canonical_query));
     let hmac_key = format!("{}&", access_key_secret);
     let mut mac = HmacSha1::new_from_slice(hmac_key.as_bytes())
         .map_err(|e| anyhow!("HMAC key error: {}", e))?;
     mac.update(string_to_sign.as_bytes());
     let result = mac.finalize().into_bytes();
     Ok(BASE64.encode(result))
+}
+
+pub fn sign_pop_get(canonical_query: &str, access_key_secret: &str) -> Result<String> {
+    sign_pop_request("GET", canonical_query, access_key_secret)
 }
 
 #[cfg(test)]

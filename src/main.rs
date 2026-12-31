@@ -3,6 +3,7 @@ mod aliyun_dns;
 mod chmlfrp;
 mod config;
 mod dns_providers;
+mod dns_providers_ext;
 mod frpc;
 mod frpc_proto;
 mod logging;

@@ -284,10 +284,27 @@ struct ConfigView {
 
 #[derive(Serialize)]
 struct DnsProvidersView {
+    aliyun_esa: AliyunEsaView,
     cloudflare: CloudflareDnsView,
     tencent: TencentDnsView,
+    tencent_eo: TencentEoView,
     huawei: HuaweiDnsView,
+    volcengine: VolcengineDnsView,
+    baidu: BaiduDnsView,
     dnspod_token: DnspodTokenView,
+    dnsla: DnslaView,
+    namesilo: NamesiloView,
+    porkbun: PorkbunView,
+    vercel: VercelDnsView,
+}
+
+#[derive(Serialize)]
+struct AliyunEsaView {
+    configured: bool,
+    access_key_id_masked: String,
+    access_key_secret_set: bool,
+    region: String,
+    reuse_aliyun_ak: bool,
 }
 
 #[derive(Serialize)]
@@ -306,6 +323,15 @@ struct TencentDnsView {
 }
 
 #[derive(Serialize)]
+struct TencentEoView {
+    configured: bool,
+    secret_id_masked: String,
+    secret_key_set: bool,
+    intl: bool,
+    reuse_tencent_cred: bool,
+}
+
+#[derive(Serialize)]
 struct HuaweiDnsView {
     configured: bool,
     access_key_masked: String,
@@ -314,10 +340,51 @@ struct HuaweiDnsView {
 }
 
 #[derive(Serialize)]
+struct VolcengineDnsView {
+    configured: bool,
+    access_key_id_masked: String,
+    secret_access_key_set: bool,
+}
+
+#[derive(Serialize)]
+struct BaiduDnsView {
+    configured: bool,
+    access_key_masked: String,
+    secret_key_set: bool,
+}
+
+#[derive(Serialize)]
 struct DnspodTokenView {
     configured: bool,
     token_id_masked: String,
     token_set: bool,
+}
+
+#[derive(Serialize)]
+struct DnslaView {
+    configured: bool,
+    api_id_masked: String,
+    api_secret_set: bool,
+}
+
+#[derive(Serialize)]
+struct NamesiloView {
+    configured: bool,
+    api_key_masked: String,
+}
+
+#[derive(Serialize)]
+struct PorkbunView {
+    configured: bool,
+    api_key_masked: String,
+    secret_api_key_set: bool,
+}
+
+#[derive(Serialize)]
+struct VercelDnsView {
+    configured: bool,
+    api_token_masked: String,
+    team_id: String,
 }
 
 #[derive(Serialize)]
@@ -358,6 +425,21 @@ async fn get_config(State(state): State<AppState>) -> ApiResult {
         aliyun_access_key_secret_set: !cfg.aliyun.access_key_secret.trim().is_empty(),
         aliyun_default_ttl: cfg.aliyun.default_ttl,
         dns_providers: DnsProvidersView {
+            aliyun_esa: AliyunEsaView {
+                configured: cfg
+                    .dns_providers
+                    .aliyun_esa
+                    .is_configured_with(&cfg.aliyun),
+                access_key_id_masked: mask_secret(&cfg.dns_providers.aliyun_esa.access_key_id),
+                access_key_secret_set: !cfg
+                    .dns_providers
+                    .aliyun_esa
+                    .access_key_secret
+                    .trim()
+                    .is_empty(),
+                region: cfg.dns_providers.aliyun_esa.region.clone(),
+                reuse_aliyun_ak: cfg.dns_providers.aliyun_esa.reuse_aliyun_ak,
+            },
             cloudflare: CloudflareDnsView {
                 configured: cfg.dns_providers.cloudflare.is_configured(),
                 api_token_masked: mask_secret(&cfg.dns_providers.cloudflare.api_token),
@@ -369,16 +451,65 @@ async fn get_config(State(state): State<AppState>) -> ApiResult {
                 secret_id_masked: mask_secret(&cfg.dns_providers.tencent.secret_id),
                 secret_key_set: !cfg.dns_providers.tencent.secret_key.trim().is_empty(),
             },
+            tencent_eo: TencentEoView {
+                configured: cfg
+                    .dns_providers
+                    .tencent_eo
+                    .is_configured_with(&cfg.dns_providers.tencent),
+                secret_id_masked: mask_secret(&cfg.dns_providers.tencent_eo.secret_id),
+                secret_key_set: !cfg.dns_providers.tencent_eo.secret_key.trim().is_empty(),
+                intl: cfg.dns_providers.tencent_eo.intl,
+                reuse_tencent_cred: cfg.dns_providers.tencent_eo.reuse_tencent_cred,
+            },
             huawei: HuaweiDnsView {
                 configured: cfg.dns_providers.huawei.is_configured(),
                 access_key_masked: mask_secret(&cfg.dns_providers.huawei.access_key),
                 secret_key_set: !cfg.dns_providers.huawei.secret_key.trim().is_empty(),
                 region: cfg.dns_providers.huawei.region.clone(),
             },
+            volcengine: VolcengineDnsView {
+                configured: cfg.dns_providers.volcengine.is_configured(),
+                access_key_id_masked: mask_secret(&cfg.dns_providers.volcengine.access_key_id),
+                secret_access_key_set: !cfg
+                    .dns_providers
+                    .volcengine
+                    .secret_access_key
+                    .trim()
+                    .is_empty(),
+            },
+            baidu: BaiduDnsView {
+                configured: cfg.dns_providers.baidu.is_configured(),
+                access_key_masked: mask_secret(&cfg.dns_providers.baidu.access_key),
+                secret_key_set: !cfg.dns_providers.baidu.secret_key.trim().is_empty(),
+            },
             dnspod_token: DnspodTokenView {
                 configured: cfg.dns_providers.dnspod_token.is_configured(),
                 token_id_masked: mask_secret(&cfg.dns_providers.dnspod_token.token_id),
                 token_set: !cfg.dns_providers.dnspod_token.token.trim().is_empty(),
+            },
+            dnsla: DnslaView {
+                configured: cfg.dns_providers.dnsla.is_configured(),
+                api_id_masked: mask_secret(&cfg.dns_providers.dnsla.api_id),
+                api_secret_set: !cfg.dns_providers.dnsla.api_secret.trim().is_empty(),
+            },
+            namesilo: NamesiloView {
+                configured: cfg.dns_providers.namesilo.is_configured(),
+                api_key_masked: mask_secret(&cfg.dns_providers.namesilo.api_key),
+            },
+            porkbun: PorkbunView {
+                configured: cfg.dns_providers.porkbun.is_configured(),
+                api_key_masked: mask_secret(&cfg.dns_providers.porkbun.api_key),
+                secret_api_key_set: !cfg
+                    .dns_providers
+                    .porkbun
+                    .secret_api_key
+                    .trim()
+                    .is_empty(),
+            },
+            vercel: VercelDnsView {
+                configured: cfg.dns_providers.vercel.is_configured(),
+                api_token_masked: mask_secret(&cfg.dns_providers.vercel.api_token),
+                team_id: cfg.dns_providers.vercel.team_id.clone(),
             },
         },
         acme: cfg.acme,
@@ -447,10 +578,26 @@ struct AliyunPatch {
 
 #[derive(Deserialize)]
 struct DnsProvidersPatch {
+    aliyun_esa: Option<AliyunEsaPatch>,
     cloudflare: Option<CloudflareDnsPatch>,
     tencent: Option<TencentDnsPatch>,
+    tencent_eo: Option<TencentEoPatch>,
     huawei: Option<HuaweiDnsPatch>,
+    volcengine: Option<VolcengineDnsPatch>,
+    baidu: Option<BaiduDnsPatch>,
     dnspod_token: Option<DnspodTokenPatch>,
+    dnsla: Option<DnslaPatch>,
+    namesilo: Option<NamesiloPatch>,
+    porkbun: Option<PorkbunPatch>,
+    vercel: Option<VercelDnsPatch>,
+}
+
+#[derive(Deserialize)]
+struct AliyunEsaPatch {
+    access_key_id: Option<String>,
+    access_key_secret: Option<String>,
+    region: Option<String>,
+    reuse_aliyun_ak: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -467,6 +614,14 @@ struct TencentDnsPatch {
 }
 
 #[derive(Deserialize)]
+struct TencentEoPatch {
+    secret_id: Option<String>,
+    secret_key: Option<String>,
+    intl: Option<bool>,
+    reuse_tencent_cred: Option<bool>,
+}
+
+#[derive(Deserialize)]
 struct HuaweiDnsPatch {
     access_key: Option<String>,
     secret_key: Option<String>,
@@ -474,9 +629,44 @@ struct HuaweiDnsPatch {
 }
 
 #[derive(Deserialize)]
+struct VolcengineDnsPatch {
+    access_key_id: Option<String>,
+    secret_access_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct BaiduDnsPatch {
+    access_key: Option<String>,
+    secret_key: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct DnspodTokenPatch {
     token_id: Option<String>,
     token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DnslaPatch {
+    api_id: Option<String>,
+    api_secret: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct NamesiloPatch {
+    api_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PorkbunPatch {
+    api_key: Option<String>,
+    secret_api_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct VercelDnsPatch {
+    api_token: Option<String>,
+    team_id: Option<String>,
 }
 
 async fn put_config(
@@ -545,6 +735,29 @@ async fn put_config(
                 cfg.aliyun = next;
             }
             if let Some(dp) = input.dns_providers {
+                if let Some(esa) = dp.aliyun_esa {
+                    if let Some(id) = esa.access_key_id {
+                        let t = id.trim();
+                        if !t.contains("****") {
+                            cfg.dns_providers.aliyun_esa.access_key_id = t.to_string();
+                        }
+                    }
+                    if let Some(sec) = esa.access_key_secret {
+                        let t = sec.trim();
+                        if t != "****"
+                            && (!t.is_empty()
+                                || cfg.dns_providers.aliyun_esa.access_key_id.is_empty())
+                        {
+                            cfg.dns_providers.aliyun_esa.access_key_secret = t.to_string();
+                        }
+                    }
+                    if let Some(reg) = esa.region {
+                        cfg.dns_providers.aliyun_esa.region = reg.trim().to_string();
+                    }
+                    if let Some(reuse) = esa.reuse_aliyun_ak {
+                        cfg.dns_providers.aliyun_esa.reuse_aliyun_ak = reuse;
+                    }
+                }
                 if let Some(cf) = dp.cloudflare {
                     if let Some(tok) = cf.api_token {
                         let t = tok.trim();
@@ -580,6 +793,29 @@ async fn put_config(
                         }
                     }
                 }
+                if let Some(teo) = dp.tencent_eo {
+                    if let Some(id) = teo.secret_id {
+                        let t = id.trim();
+                        if !t.contains("****") {
+                            cfg.dns_providers.tencent_eo.secret_id = t.to_string();
+                        }
+                    }
+                    if let Some(sec) = teo.secret_key {
+                        let t = sec.trim();
+                        if t != "****"
+                            && (!t.is_empty()
+                                || cfg.dns_providers.tencent_eo.secret_id.is_empty())
+                        {
+                            cfg.dns_providers.tencent_eo.secret_key = t.to_string();
+                        }
+                    }
+                    if let Some(intl) = teo.intl {
+                        cfg.dns_providers.tencent_eo.intl = intl;
+                    }
+                    if let Some(reuse) = teo.reuse_tencent_cred {
+                        cfg.dns_providers.tencent_eo.reuse_tencent_cred = reuse;
+                    }
+                }
                 if let Some(hw) = dp.huawei {
                     if let Some(ak) = hw.access_key {
                         let t = ak.trim();
@@ -599,6 +835,39 @@ async fn put_config(
                         cfg.dns_providers.huawei.region = reg.trim().to_string();
                     }
                 }
+                if let Some(volc) = dp.volcengine {
+                    if let Some(ak) = volc.access_key_id {
+                        let t = ak.trim();
+                        if !t.contains("****") {
+                            cfg.dns_providers.volcengine.access_key_id = t.to_string();
+                        }
+                    }
+                    if let Some(sk) = volc.secret_access_key {
+                        let t = sk.trim();
+                        if t != "****"
+                            && (!t.is_empty()
+                                || cfg.dns_providers.volcengine.access_key_id.is_empty())
+                        {
+                            cfg.dns_providers.volcengine.secret_access_key = t.to_string();
+                        }
+                    }
+                }
+                if let Some(bd) = dp.baidu {
+                    if let Some(ak) = bd.access_key {
+                        let t = ak.trim();
+                        if !t.contains("****") {
+                            cfg.dns_providers.baidu.access_key = t.to_string();
+                        }
+                    }
+                    if let Some(sk) = bd.secret_key {
+                        let t = sk.trim();
+                        if t != "****"
+                            && (!t.is_empty() || cfg.dns_providers.baidu.access_key.is_empty())
+                        {
+                            cfg.dns_providers.baidu.secret_key = t.to_string();
+                        }
+                    }
+                }
                 if let Some(dt) = dp.dnspod_token {
                     if let Some(id) = dt.token_id {
                         let t = id.trim();
@@ -614,6 +883,57 @@ async fn put_config(
                         {
                             cfg.dns_providers.dnspod_token.token = t.to_string();
                         }
+                    }
+                }
+                if let Some(dla) = dp.dnsla {
+                    if let Some(id) = dla.api_id {
+                        let t = id.trim();
+                        if !t.contains("****") {
+                            cfg.dns_providers.dnsla.api_id = t.to_string();
+                        }
+                    }
+                    if let Some(sec) = dla.api_secret {
+                        let t = sec.trim();
+                        if t != "****"
+                            && (!t.is_empty() || cfg.dns_providers.dnsla.api_id.is_empty())
+                        {
+                            cfg.dns_providers.dnsla.api_secret = t.to_string();
+                        }
+                    }
+                }
+                if let Some(nsl) = dp.namesilo {
+                    if let Some(key) = nsl.api_key {
+                        let t = key.trim();
+                        if !t.contains("****") {
+                            cfg.dns_providers.namesilo.api_key = t.to_string();
+                        }
+                    }
+                }
+                if let Some(pkb) = dp.porkbun {
+                    if let Some(ak) = pkb.api_key {
+                        let t = ak.trim();
+                        if !t.contains("****") {
+                            cfg.dns_providers.porkbun.api_key = t.to_string();
+                        }
+                    }
+                    if let Some(sk) = pkb.secret_api_key {
+                        let t = sk.trim();
+                        if t != "****"
+                            && (!t.is_empty() || cfg.dns_providers.porkbun.api_key.is_empty())
+                        {
+                            cfg.dns_providers.porkbun.secret_api_key = t.to_string();
+                        }
+                    }
+                }
+                if let Some(vcl) = dp.vercel {
+                    if let Some(tok) = vcl.api_token {
+                        let t = tok.trim();
+                        if !t.contains("****") {
+                            cfg.dns_providers.vercel.api_token = t.to_string();
+                        }
+                    }
+                    if let Some(tid) = vcl.team_id {
+                        cfg.dns_providers.vercel.team_id = tid.trim().to_string();
                     }
                 }
             }

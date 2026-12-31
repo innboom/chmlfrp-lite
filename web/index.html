@@ -489,13 +489,13 @@ tbody tr:hover td{background:var(--row-hover)}
     </div>
     <div id="rAutoCertBox" class="callout-box" style="display:none">
       <label class="chk" style="margin-top:0"><input type="checkbox" id="rAutoCert"> <b>自动申请 SSL 证书并开启 HTTPS (Let's Encrypt + 多云 DNS-01)</b></label>
-      <div class="muted" style="margin:4px 0 8px">开启后将自动匹配对应 DNS 服务商（阿里云 / Cloudflare / 腾讯云 / 华为云 / DNSPod）签发免费证书，并内置 <code>https2http</code> 热加载。本地只需跑普通 HTTP 服务，切换节点无缝生效、到期自动续签（HTTPS 需选「可建站」节点）。</div>
+      <div class="muted" style="margin:4px 0 8px">开启后将自动匹配对应 DNS 服务商（阿里云 DNS / 阿里云 ESA / Cloudflare / 腾讯云 / EdgeOne / 华为云 / 火山引擎 / 百度智能云 / DNSPod / DNS.LA / NameSilo / Porkbun / Vercel）签发免费证书，并内置 <code>https2http</code> 热加载。本地只需跑普通 HTTP 服务，切换节点无缝生效、到期自动续签（HTTPS 需选「可建站」节点）。</div>
       <div><label>Host 头重写 (可选，留空保持原访问域名)</label><input id="rHostRewrite" placeholder="例如 127.0.0.1"></div>
     </div>
     <hr style="border:none;border-top:1px solid var(--border);margin:12px 0">
-    <label class="chk"><input type="checkbox" id="rDnsEn"> <b>启用自动 DNS 解析（支持多云自动匹配）</b></label>
+    <label class="chk"><input type="checkbox" id="rDnsEn"> <b>启用自动 DNS 解析（支持 13 家多云自动匹配）</b></label>
     <div class="row">
-      <div><label>DNS 服务商</label><select id="rDnsProvider"><option value="">自动识别 (按域名归属)</option><option value="aliyun">阿里云 DNS</option><option value="cloudflare">Cloudflare</option><option value="tencent">腾讯云 DNSPod</option><option value="huawei">华为云 DNS</option><option value="dnspod_token">DNSPod Token</option></select></div>
+      <div><label>DNS 服务商</label><select id="rDnsProvider"><option value="">自动识别 (按域名归属)</option><option value="aliyun">阿里云 DNS</option><option value="aliyun_esa">阿里云 ESA</option><option value="cloudflare">Cloudflare</option><option value="tencent">腾讯云 DNS</option><option value="tencent_eo">腾讯云 EdgeOne</option><option value="huawei">华为云 DNS</option><option value="volcengine">火山引擎 DNS</option><option value="baidu">百度智能云</option><option value="dnspod_token">DNSPod Token</option><option value="dnsla">DNS.LA</option><option value="namesilo">NameSilo</option><option value="porkbun">Porkbun</option><option value="vercel">Vercel DNS</option></select></div>
       <div><label>完整解析域名</label><input id="rDnsFull" placeholder="mc.example.com"></div>
       <div><label>主域名 (留空自动匹配)</label><input id="rDnsRoot" placeholder="example.com"></div>
       <div><label>记录类型</label><select id="rDnsType"><option value="auto">Auto (优先CNAME)</option><option value="cname">CNAME</option><option value="a">A (IPv4)</option><option value="aaaa">AAAA (IPv6)</option></select></div>
@@ -598,18 +598,36 @@ tbody tr:hover td{background:var(--row-hover)}
       </div>
     </div>
     <div class="cfg-sec">
-      <h4>多云 DNS 服务商与自动 SSL 证书（可同时配置多家，按域名自动路由）</h4>
+      <h4>多云 DNS 服务商与自动 SSL 证书（支持 13 家同时配置，按域名自动路由）</h4>
       <div class="dns-tab-bar">
-        <button type="button" class="dns-tab active" data-dp="aliyun" onclick="switchDnsCfgTab('aliyun')"><i id="dot-aliyun" class="dns-dot"></i>阿里云</button>
+        <button type="button" class="dns-tab active" data-dp="aliyun" onclick="switchDnsCfgTab('aliyun')"><i id="dot-aliyun" class="dns-dot"></i>阿里云 DNS</button>
+        <button type="button" class="dns-tab" data-dp="aliyun_esa" onclick="switchDnsCfgTab('aliyun_esa')"><i id="dot-aliyun_esa" class="dns-dot"></i>阿里云 ESA</button>
         <button type="button" class="dns-tab" data-dp="cloudflare" onclick="switchDnsCfgTab('cloudflare')"><i id="dot-cloudflare" class="dns-dot"></i>Cloudflare</button>
-        <button type="button" class="dns-tab" data-dp="tencent" onclick="switchDnsCfgTab('tencent')"><i id="dot-tencent" class="dns-dot"></i>腾讯云</button>
-        <button type="button" class="dns-tab" data-dp="huawei" onclick="switchDnsCfgTab('huawei')"><i id="dot-huawei" class="dns-dot"></i>华为云</button>
+        <button type="button" class="dns-tab" data-dp="tencent" onclick="switchDnsCfgTab('tencent')"><i id="dot-tencent" class="dns-dot"></i>腾讯云 DNS</button>
+        <button type="button" class="dns-tab" data-dp="tencent_eo" onclick="switchDnsCfgTab('tencent_eo')"><i id="dot-tencent_eo" class="dns-dot"></i>腾讯云 EdgeOne</button>
+        <button type="button" class="dns-tab" data-dp="huawei" onclick="switchDnsCfgTab('huawei')"><i id="dot-huawei" class="dns-dot"></i>华为云 DNS</button>
+        <button type="button" class="dns-tab" data-dp="volcengine" onclick="switchDnsCfgTab('volcengine')"><i id="dot-volcengine" class="dns-dot"></i>火山引擎</button>
+        <button type="button" class="dns-tab" data-dp="baidu" onclick="switchDnsCfgTab('baidu')"><i id="dot-baidu" class="dns-dot"></i>百度智能云</button>
         <button type="button" class="dns-tab" data-dp="dnspod_token" onclick="switchDnsCfgTab('dnspod_token')"><i id="dot-dnspod_token" class="dns-dot"></i>DNSPod Token</button>
+        <button type="button" class="dns-tab" data-dp="dnsla" onclick="switchDnsCfgTab('dnsla')"><i id="dot-dnsla" class="dns-dot"></i>DNS.LA</button>
+        <button type="button" class="dns-tab" data-dp="namesilo" onclick="switchDnsCfgTab('namesilo')"><i id="dot-namesilo" class="dns-dot"></i>NameSilo</button>
+        <button type="button" class="dns-tab" data-dp="porkbun" onclick="switchDnsCfgTab('porkbun')"><i id="dot-porkbun" class="dns-dot"></i>Porkbun</button>
+        <button type="button" class="dns-tab" data-dp="vercel" onclick="switchDnsCfgTab('vercel')"><i id="dot-vercel" class="dns-dot"></i>Vercel</button>
       </div>
       <div id="dp-aliyun" class="dns-pane active">
         <div class="row">
-          <div><label>阿里云 AccessKeyId</label><input id="cfgAliId" autocomplete="off" placeholder="RAM 子账号 AK (需 AliyunDNSFullAccess)"></div>
+          <div><label>阿里云 AccessKeyId (云解析 Alidns)</label><input id="cfgAliId" autocomplete="off" placeholder="RAM 子账号 AK (需 AliyunDNSFullAccess)"></div>
           <div><label>阿里云 AccessKeySecret</label><input id="cfgAliSec" type="password" autocomplete="new-password" placeholder="RAM 子账号 SK"></div>
+        </div>
+      </div>
+      <div id="dp-aliyun_esa" class="dns-pane">
+        <div class="row">
+          <div><label>阿里云 ESA AccessKeyId (边缘安全加速站点 DNS)</label><input id="cfgEsaId" autocomplete="off" placeholder="独立 AK (需 AliyunESAFullAccess，勾选下方可留空)"></div>
+          <div><label>阿里云 ESA AccessKeySecret</label><input id="cfgEsaSec" type="password" autocomplete="new-password" placeholder="独立 SK (勾选下方复用可留空)"></div>
+          <div><label>ESA 区域 / Endpoint (留空默认国内站)</label><input id="cfgEsaRegion" autocomplete="off" placeholder="默认 cn-hangzhou，国际站填 ap-southeast-1"></div>
+        </div>
+        <div class="row" style="margin-top:2px">
+          <label class="chk"><input type="checkbox" id="cfgEsaReuseAli"> 复用「阿里云 DNS」页签中的 AccessKeyId / Secret（同一 RAM 账号同时拥有 ESA 权限时勾选即可）</label>
         </div>
       </div>
       <div id="dp-cloudflare" class="dns-pane">
@@ -621,8 +639,18 @@ tbody tr:hover td{background:var(--row-hover)}
       </div>
       <div id="dp-tencent" class="dns-pane">
         <div class="row">
-          <div><label>腾讯云 SecretId (CAM API 密钥)</label><input id="cfgTcId" autocomplete="off" placeholder="AKID..."></div>
+          <div><label>腾讯云 SecretId (云解析 DNSPod CAM 密钥)</label><input id="cfgTcId" autocomplete="off" placeholder="AKID..."></div>
           <div><label>腾讯云 SecretKey</label><input id="cfgTcSec" type="password" autocomplete="new-password" placeholder="SecretKey"></div>
+        </div>
+      </div>
+      <div id="dp-tencent_eo" class="dns-pane">
+        <div class="row">
+          <div><label>腾讯云 EdgeOne SecretId (TEO 站点 DNS)</label><input id="cfgTeoId" autocomplete="off" placeholder="AKID... (需 QcloudTEOFullAccess，勾选复用可留空)"></div>
+          <div><label>腾讯云 EdgeOne SecretKey</label><input id="cfgTeoSec" type="password" autocomplete="new-password" placeholder="SecretKey (勾选复用可留空)"></div>
+        </div>
+        <div class="row" style="margin-top:2px">
+          <label class="chk"><input type="checkbox" id="cfgTeoReuseTc"> 复用「腾讯云 DNS」页签中的 SecretId / SecretKey</label>
+          <label class="chk"><input type="checkbox" id="cfgTeoIntl"> 使用国际站接入点 (teo.intl.tencentcloudapi.com)</label>
         </div>
       </div>
       <div id="dp-huawei" class="dns-pane">
@@ -632,10 +660,45 @@ tbody tr:hover td{background:var(--row-hover)}
           <div><label>区域 / Endpoint (留空默认全局公网)</label><input id="cfgHwRegion" autocomplete="off" placeholder="可选，如 cn-north-4"></div>
         </div>
       </div>
+      <div id="dp-volcengine" class="dns-pane">
+        <div class="row">
+          <div><label>火山引擎 AccessKeyId (云解析 DNS / TrafficRoute)</label><input id="cfgVolcAk" autocomplete="off" placeholder="AKLT..."></div>
+          <div><label>火山引擎 SecretAccessKey</label><input id="cfgVolcSk" type="password" autocomplete="new-password" placeholder="SecretAccessKey"></div>
+        </div>
+      </div>
+      <div id="dp-baidu" class="dns-pane">
+        <div class="row">
+          <div><label>百度智能云 Access Key (云解析 DNS)</label><input id="cfgBdAk" autocomplete="off" placeholder="百度智能云 AK"></div>
+          <div><label>百度智能云 Secret Key</label><input id="cfgBdSk" type="password" autocomplete="new-password" placeholder="百度智能云 SK"></div>
+        </div>
+      </div>
       <div id="dp-dnspod_token" class="dns-pane">
         <div class="row">
           <div><label>DNSPod Token ID (传统 dnsapi.cn 密钥)</label><input id="cfgDpId" autocomplete="off" placeholder="数字 ID，如 123456"></div>
           <div><label>DNSPod Token</label><input id="cfgDpTok" type="password" autocomplete="new-password" placeholder="32 位 Token 密钥"></div>
+        </div>
+      </div>
+      <div id="dp-dnsla" class="dns-pane">
+        <div class="row">
+          <div><label>DNS.LA APIID</label><input id="cfgDlaId" autocomplete="off" placeholder="账户中心获取的 APIID"></div>
+          <div><label>DNS.LA APISecret</label><input id="cfgDlaSec" type="password" autocomplete="new-password" placeholder="APISecret"></div>
+        </div>
+      </div>
+      <div id="dp-namesilo" class="dns-pane">
+        <div class="row">
+          <div><label>NameSilo API Key</label><input id="cfgNslKey" type="password" autocomplete="new-password" placeholder="NameSilo API Manager 生成的 API Key"></div>
+        </div>
+      </div>
+      <div id="dp-porkbun" class="dns-pane">
+        <div class="row">
+          <div><label>Porkbun API Key</label><input id="cfgPkbAk" autocomplete="off" placeholder="pk1_..."></div>
+          <div><label>Porkbun Secret API Key</label><input id="cfgPkbSk" type="password" autocomplete="new-password" placeholder="sk1_... (需在域名设置中开启 API Access)"></div>
+        </div>
+      </div>
+      <div id="dp-vercel" class="dns-pane">
+        <div class="row">
+          <div style="flex:1.5"><label>Vercel API Token</label><input id="cfgVclTok" type="password" autocomplete="new-password" placeholder="Vercel Account Tokens 创建的 Bearer Token"></div>
+          <div><label>Vercel Team ID (个人账户留空)</label><input id="cfgVclTeam" autocomplete="off" placeholder="可选 team_..."></div>
         </div>
       </div>
       <div class="row" style="margin-top:8px">
@@ -882,7 +945,21 @@ async function loadHealth(){
 }
 
 let activeDnsCfgTab = 'aliyun';
-const DNS_PROVIDER_NAMES = {aliyun:'阿里云', cloudflare:'Cloudflare', tencent:'腾讯云', huawei:'华为云', dnspod_token:'DNSPod Token'};
+const DNS_PROVIDER_NAMES = {
+  aliyun:'阿里云 DNS',
+  aliyun_esa:'阿里云 ESA',
+  cloudflare:'Cloudflare',
+  tencent:'腾讯云 DNS',
+  tencent_eo:'腾讯云 EdgeOne',
+  huawei:'华为云 DNS',
+  volcengine:'火山引擎 DNS',
+  baidu:'百度智能云',
+  dnspod_token:'DNSPod Token',
+  dnsla:'DNS.LA',
+  namesilo:'NameSilo',
+  porkbun:'Porkbun',
+  vercel:'Vercel DNS'
+};
 function switchDnsCfgTab(dp){
   activeDnsCfgTab = dp;
   document.querySelectorAll('.dns-tab').forEach(b=>b.classList.toggle('active', b.dataset.dp===dp));
@@ -907,21 +984,48 @@ async function loadConfig(){
     document.getElementById('cfgAliSec').value = c.aliyun_access_key_secret_set ? '****' : '';
     document.getElementById('cfgAliTtl').value = c.aliyun_default_ttl;
     const dp = c.dns_providers || {};
+    document.getElementById('cfgEsaId').value = dp.aliyun_esa?.access_key_id_masked || '';
+    document.getElementById('cfgEsaSec').value = dp.aliyun_esa?.access_key_secret_set ? '****' : '';
+    document.getElementById('cfgEsaRegion').value = dp.aliyun_esa?.region || '';
+    document.getElementById('cfgEsaReuseAli').checked = !!dp.aliyun_esa?.reuse_aliyun_ak;
     document.getElementById('cfgCfToken').value = dp.cloudflare?.api_token_masked || '';
     document.getElementById('cfgCfEmail').value = dp.cloudflare?.email || '';
     document.getElementById('cfgCfKey').value = dp.cloudflare?.global_api_key_set ? '****' : '';
     document.getElementById('cfgTcId').value = dp.tencent?.secret_id_masked || '';
     document.getElementById('cfgTcSec').value = dp.tencent?.secret_key_set ? '****' : '';
+    document.getElementById('cfgTeoId').value = dp.tencent_eo?.secret_id_masked || '';
+    document.getElementById('cfgTeoSec').value = dp.tencent_eo?.secret_key_set ? '****' : '';
+    document.getElementById('cfgTeoReuseTc').checked = !!dp.tencent_eo?.reuse_tencent_cred;
+    document.getElementById('cfgTeoIntl').checked = !!dp.tencent_eo?.intl;
     document.getElementById('cfgHwAk').value = dp.huawei?.access_key_masked || '';
     document.getElementById('cfgHwSk').value = dp.huawei?.secret_key_set ? '****' : '';
     document.getElementById('cfgHwRegion').value = dp.huawei?.region || '';
+    document.getElementById('cfgVolcAk').value = dp.volcengine?.access_key_id_masked || '';
+    document.getElementById('cfgVolcSk').value = dp.volcengine?.secret_access_key_set ? '****' : '';
+    document.getElementById('cfgBdAk').value = dp.baidu?.access_key_masked || '';
+    document.getElementById('cfgBdSk').value = dp.baidu?.secret_key_set ? '****' : '';
     document.getElementById('cfgDpId').value = dp.dnspod_token?.token_id_masked || '';
     document.getElementById('cfgDpTok').value = dp.dnspod_token?.token_set ? '****' : '';
+    document.getElementById('cfgDlaId').value = dp.dnsla?.api_id_masked || '';
+    document.getElementById('cfgDlaSec').value = dp.dnsla?.api_secret_set ? '****' : '';
+    document.getElementById('cfgNslKey').value = dp.namesilo?.api_key_masked || '';
+    document.getElementById('cfgPkbAk').value = dp.porkbun?.api_key_masked || '';
+    document.getElementById('cfgPkbSk').value = dp.porkbun?.secret_api_key_set ? '****' : '';
+    document.getElementById('cfgVclTok').value = dp.vercel?.api_token_masked || '';
+    document.getElementById('cfgVclTeam').value = dp.vercel?.team_id || '';
     setDnsDot('aliyun', !!(c.aliyun_access_key_id_masked && c.aliyun_access_key_secret_set));
+    setDnsDot('aliyun_esa', !!dp.aliyun_esa?.configured);
     setDnsDot('cloudflare', !!dp.cloudflare?.configured);
     setDnsDot('tencent', !!dp.tencent?.configured);
+    setDnsDot('tencent_eo', !!dp.tencent_eo?.configured);
     setDnsDot('huawei', !!dp.huawei?.configured);
+    setDnsDot('volcengine', !!dp.volcengine?.configured);
+    setDnsDot('baidu', !!dp.baidu?.configured);
     setDnsDot('dnspod_token', !!dp.dnspod_token?.configured);
+    setDnsDot('dnsla', !!dp.dnsla?.configured);
+    setDnsDot('namesilo', !!dp.namesilo?.configured);
+    setDnsDot('porkbun', !!dp.porkbun?.configured);
+    setDnsDot('vercel', !!dp.vercel?.configured);
     document.getElementById('cfgAcmeEmail').value = c.acme?.email || '';
     document.getElementById('cfgAcmeEnv').value = c.acme?.environment || 'production';
     document.getElementById('cfgAcmeRenewDays').value = c.acme?.renew_before_days ?? 30;
@@ -1031,6 +1135,12 @@ async function saveConfig(){
         default_ttl: Number(document.getElementById('cfgAliTtl').value),
       },
       dns_providers:{
+        aliyun_esa:{
+          access_key_id: document.getElementById('cfgEsaId').value,
+          access_key_secret: document.getElementById('cfgEsaSec').value,
+          region: document.getElementById('cfgEsaRegion').value,
+          reuse_aliyun_ak: document.getElementById('cfgEsaReuseAli').checked,
+        },
         cloudflare:{
           api_token: document.getElementById('cfgCfToken').value,
           email: document.getElementById('cfgCfEmail').value,
@@ -1040,14 +1150,43 @@ async function saveConfig(){
           secret_id: document.getElementById('cfgTcId').value,
           secret_key: document.getElementById('cfgTcSec').value,
         },
+        tencent_eo:{
+          secret_id: document.getElementById('cfgTeoId').value,
+          secret_key: document.getElementById('cfgTeoSec').value,
+          reuse_tencent_cred: document.getElementById('cfgTeoReuseTc').checked,
+          intl: document.getElementById('cfgTeoIntl').checked,
+        },
         huawei:{
           access_key: document.getElementById('cfgHwAk').value,
           secret_key: document.getElementById('cfgHwSk').value,
           region: document.getElementById('cfgHwRegion').value,
         },
+        volcengine:{
+          access_key_id: document.getElementById('cfgVolcAk').value,
+          secret_access_key: document.getElementById('cfgVolcSk').value,
+        },
+        baidu:{
+          access_key: document.getElementById('cfgBdAk').value,
+          secret_key: document.getElementById('cfgBdSk').value,
+        },
         dnspod_token:{
           token_id: document.getElementById('cfgDpId').value,
           token: document.getElementById('cfgDpTok').value,
+        },
+        dnsla:{
+          api_id: document.getElementById('cfgDlaId').value,
+          api_secret: document.getElementById('cfgDlaSec').value,
+        },
+        namesilo:{
+          api_key: document.getElementById('cfgNslKey').value,
+        },
+        porkbun:{
+          api_key: document.getElementById('cfgPkbAk').value,
+          secret_api_key: document.getElementById('cfgPkbSk').value,
+        },
+        vercel:{
+          api_token: document.getElementById('cfgVclTok').value,
+          team_id: document.getElementById('cfgVclTeam').value,
         },
       },
       acme:{
@@ -1811,7 +1950,7 @@ async function loadDnsRecords(){
       const tc = (tp==='CNAME'||tp==='SRV') ? 'b-pri' : ((tp==='A'||tp==='AAAA') ? 'b-link' : '');
       const stUp = String(r.Status||'').toUpperCase();
       const stOk = stUp === 'ENABLE' || stUp === 'ACTIVE' || stUp === 'PROXIED';
-      const ttlTxt = (r.TTL === 1 && r.provider === 'cloudflare') ? 'Auto' : r.TTL;
+      const ttlTxt = (r.TTL === 1 && (r.provider === 'cloudflare' || r.provider === 'aliyun_esa')) ? 'Auto' : r.TTL;
       return `<tr>
         <td class="mono"><b>${esc(r.RR)}</b></td>
         <td><span class="badge ${tc}">${esc(tp)}</span></td>
