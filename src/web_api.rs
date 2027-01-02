@@ -25,7 +25,7 @@ use std::time::Instant;
 use tokio::sync::RwLock;
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
-const FAVICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="8" fill="#f6821f"/><path d="M16 6.5V12M16 20V25.5" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".55"/><circle cx="8.5" cy="16" r="2.3" fill="#fff"/><path d="M11 16H24M19.5 11.5L24 16L19.5 20.5" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+const FAVICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none"><defs><linearGradient id="frpArrow" x1="8" y1="20" x2="56" y2="44" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#F6821F"/><stop offset="100%" stop-color="#EA580C"/></linearGradient></defs><path d="M32 8.5V20.5M32 43.5V55.5" stroke="#FDBA74" stroke-width="6.4" stroke-linecap="round"/><circle cx="12.5" cy="32" r="6.2" fill="#F6821F"/><path d="M19.5 32H53.5M41.5 20L53.5 32L41.5 44" stroke="url(#frpArrow)" stroke-width="6.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 static DEVICE_SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Serialize)]
